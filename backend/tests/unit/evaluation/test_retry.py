@@ -67,7 +67,7 @@ async def test_tc16_timeout_after_all_attempts_fails_with_every_attempt_logged()
     assert result.outcome == Failed(FailureKind.TIMEOUT, "3 attempts")
     assert outcomes(result) == ["TIMEOUT", "TIMEOUT", "TIMEOUT"]
     assert [a.attempt for a in result.attempts] == [1, 2, 3]
-    # Exponential backoff with jitter: base * 2^(n-1) + jitter_max * 0.5, and no sleep after the last.
+    # Backoff is base * 2^(n-1) + jitter_max * 0.5; there is no sleep after the last attempt.
     assert harness.sleeps == [1.25, 2.25]
 
 
