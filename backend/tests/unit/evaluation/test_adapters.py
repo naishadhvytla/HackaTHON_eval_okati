@@ -131,12 +131,55 @@ async def test_fixed_mode_never_falls_back(mode: ConfiguredMode) -> None:
     assert len(recorder.bodies) == 1
 
 
-async def test_auto_mode_400_on_both_modes_is_a_client_error() -> None:
-    adapter, recorder = evaluator(status(400))
+async def test_a_400_that_is_not_about_the_format_never_falls_back() -> None:
+    # A context-length or bad-request error must not be hidden behind a weaker mode.
+    adapter, recorder = evaluator(status(400, '{"error": {"message": "context length exceeded"}}'))
+    with pytest.raises(EvaluatorCallError) as raised:
+        await adapter.call(MESSAGES)
+    assert raised.value.kind is FailureKind.CLIENT_ERROR
+    assert len(recorder.bodies) == 1
+
+
+async def test_format_rejected_then_json_object_rejected_is_a_client_error() -> None:
+    adapter, recorder = evaluator(
+        status(400, '{"error": {"message": "response_format not supported"}}')
+    )
     with pytest.raises(EvaluatorCallError) as raised:
         await adapter.call(MESSAGES)
     assert raised.value.kind is FailureKind.CLIENT_ERROR
     assert len(recorder.bodies) == 2
+
+
+async def test_a_422_about_json_schema_also_falls_back() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        if body["response_format"]["type"] == "json_schema":
+            return httpx2.Response(422, json={"detail": "json_schema is not supported"})
+        return httpx2.Response(200, json=completion("{}"))
+
+    adapter, _ = evaluator(handler)
+    result = await adapter.call(MESSAGES)
+    assert result.mode == "json_object"
+    assert "json_schema rejected" in result.fallback_detail
+
+
+async def test_the_fallback_is_remembered_for_later_calls() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        if body["response_format"]["type"] == "json_schema":
+            return httpx2.Response(400, json={"error": {"message": "json_schema unsupported"}})
+        return httpx2.Response(200, json=completion("{}"))
+
+    adapter, recorder = evaluator(handler)
+    await adapter.call(MESSAGES)
+    second = await adapter.call(MESSAGES)
+    assert [b["response_format"]["type"] for b in recorder.bodies] == [
+        "json_schema",
+        "json_object",
+        "json_object",
+    ]
+    assert second.mode == "json_object"
+    assert second.fallback_detail == ""
 
 
 @pytest.mark.parametrize(
@@ -191,9 +234,38 @@ async def test_error_detail_never_echoes_the_response_body() -> None:
 
 async def test_missing_content_becomes_empty_text_for_gate_1() -> None:
     adapter, _ = evaluator(ok(None))
-    assert (await adapter.call(MESSAGES)).raw_text == ""
+    result = await adapter.call(MESSAGES)
+    assert result.raw_text == ""
+    assert result.finish_reason == "stop"
+
+
+async def test_no_choices_at_all_is_a_provider_error() -> None:
     adapter, _ = evaluator(lambda _r: httpx2.Response(200, json=completion("x", choices=False)))
-    assert (await adapter.call(MESSAGES)).raw_text == ""
+    with pytest.raises(EvaluatorCallError) as raised:
+        await adapter.call(MESSAGES)
+    assert raised.value.kind is FailureKind.PROVIDER_ERROR
+
+
+async def test_a_malformed_response_is_a_provider_error_not_a_crash() -> None:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        body = completion("x")
+        body["choices"][0]["message"] = None
+        return httpx2.Response(200, json=body)
+
+    adapter, _ = evaluator(handler)
+    with pytest.raises(EvaluatorCallError) as raised:
+        await adapter.call(MESSAGES)
+    assert raised.value.kind is FailureKind.PROVIDER_ERROR
+    assert "unexpected" in raised.value.detail
+
+
+async def test_errors_carry_no_chained_sdk_exception() -> None:
+    # SEC-05: a chained SDK error keeps the request (with its Authorization header) reachable.
+    adapter, _ = evaluator(status(500), mode="json_object")
+    with pytest.raises(EvaluatorCallError) as raised:
+        await adapter.call(MESSAGES)
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
 
 
 def test_classify_maps_unexpected_sdk_errors_to_provider_error() -> None:

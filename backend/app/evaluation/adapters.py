@@ -2,16 +2,17 @@
 
 The SDK is used only as an HTTP client for chat completions:
 - no tools and no functions (invariant 11);
-- SDK retries are off, so the retry loop is the only retry (DEC-18);
+- SDK retries are off, so our retry loop is the only retry (DEC-18);
 - the raw message text is returned unchanged for the gates.
 
-Error details carry only the error type and HTTP status, never a response body, which could
-echo the prompt.
+Every failure becomes an ``EvaluatorCallError`` with no chained cause. A chained SDK error
+would keep the request reachable, including its Authorization header, and a response body
+that may echo the prompt (SEC-05). Error details carry only the error type and HTTP status.
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Literal, Protocol
+from typing import Final, Literal, Protocol
 
 import openai
 from openai import AsyncOpenAI
@@ -23,10 +24,12 @@ from app.verification.outcomes import FailureKind
 type ConfiguredMode = Literal["auto", "json_schema", "json_object"]
 type Scripted = str | FailureKind
 
-_SERVER_ERROR = 500
-_REQUEST_TIMEOUT = 408
-_CONFLICT = 409
-_TOO_MANY_REQUESTS = 429
+_SERVER_ERROR: Final = 500
+_REQUEST_TIMEOUT: Final = 408
+_CONFLICT: Final = 409
+_TOO_MANY_REQUESTS: Final = 429
+# A 400 or 422 counts as "this gateway or model does not support json_schema" only if it says so.
+_FORMAT_HINTS: Final = ("response_format", "json_schema", "json schema", "structured output")
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +40,8 @@ class CallResult:
     completion_tokens: int | None
     mode: OutputMode
     fell_back: bool = False
+    fallback_detail: str = ""
+    finish_reason: str | None = None
 
 
 class EvaluatorCallError(Exception):
@@ -81,6 +86,11 @@ def _detail(exc: openai.OpenAIError) -> str:
     return f"{type(exc).__name__} {status}" if status is not None else type(exc).__name__
 
 
+def _rejects_response_format(exc: openai.APIStatusError) -> bool:
+    text = f"{exc.message} {exc.body!r}".casefold()
+    return any(hint in text for hint in _FORMAT_HINTS)
+
+
 class OpenAICompatibleEvaluator:
     """One evaluator behind the OpenAI-compatible gateway, with its own client."""
 
@@ -100,34 +110,52 @@ class OpenAICompatibleEvaluator:
 
     async def call(self, messages: list[Message]) -> CallResult:
         try:
-            for mode in self._modes[:-1]:
-                try:
-                    return await self._create(messages, mode, fell_back=False)
-                except openai.BadRequestError:
-                    continue  # the gateway rejected json_schema: fall back to json_object once
-            return await self._create(messages, self._modes[-1], fell_back=len(self._modes) > 1)
+            return await self._call_with_fallback(messages)
+        except EvaluatorCallError:
+            raise
         except openai.OpenAIError as exc:
-            raise EvaluatorCallError(classify(exc), _detail(exc)) from exc
+            error = EvaluatorCallError(classify(exc), _detail(exc))
+        except Exception as exc:  # noqa: BLE001 - fail closed: any other failure is recorded
+            error = EvaluatorCallError(
+                FailureKind.PROVIDER_ERROR, f"unexpected {type(exc).__name__}"
+            )
+        raise error  # raised outside the handler, so no SDK exception is chained
+
+    async def _call_with_fallback(self, messages: list[Message]) -> CallResult:
+        first = self._modes[0]
+        try:
+            return await self._create(messages, first, fallback_detail="")
+        except (openai.BadRequestError, openai.UnprocessableEntityError) as exc:
+            if len(self._modes) == 1 or not _rejects_response_format(exc):
+                raise
+            detail = f"json_schema rejected: {_detail(exc)}"
+        # This gateway or model does not take json_schema: use json_object from now on.
+        self._modes = self._modes[1:]
+        return await self._create(messages, self._modes[0], fallback_detail=detail)
 
     async def _create(
-        self, messages: list[Message], mode: OutputMode, *, fell_back: bool
+        self, messages: list[Message], mode: OutputMode, *, fallback_detail: str
     ) -> CallResult:
         completion = await self._client.chat.completions.create(
             **request_body(self._model, messages, mode), timeout=self._timeout
         )
-        return _result(completion, mode, fell_back=fell_back)
+        return _result(completion, mode, fallback_detail)
 
 
-def _result(completion: ChatCompletion, mode: OutputMode, *, fell_back: bool) -> CallResult:
-    content = completion.choices[0].message.content if completion.choices else None
+def _result(completion: ChatCompletion, mode: OutputMode, fallback_detail: str) -> CallResult:
+    if not completion.choices:
+        raise EvaluatorCallError(FailureKind.PROVIDER_ERROR, "response had no choices")
+    choice = completion.choices[0]
     usage = completion.usage
     return CallResult(
-        raw_text=content or "",
+        raw_text=choice.message.content or "",
         reported_model=completion.model,
         prompt_tokens=usage.prompt_tokens if usage else None,
         completion_tokens=usage.completion_tokens if usage else None,
         mode=mode,
-        fell_back=fell_back,
+        fell_back=bool(fallback_detail),
+        fallback_detail=fallback_detail,
+        finish_reason=choice.finish_reason,
     )
 
 
@@ -135,7 +163,8 @@ def _result(completion: ChatCompletion, mode: OutputMode, *, fell_back: bool) ->
 class FixtureEvaluator:
     """Plays back scripted responses, one per attempt: raw text, or a failure to raise.
 
-    It records the messages it receives, so tests can check what each evaluator saw.
+    It records the messages it receives, so tests can check what each evaluator saw. Use
+    one fixture per job: the script position is the call count.
     """
 
     fixture_model: str
@@ -161,4 +190,5 @@ class FixtureEvaluator:
             prompt_tokens=0,
             completion_tokens=0,
             mode="json_schema",
+            finish_reason="stop",
         )

@@ -2,15 +2,16 @@
 
 The messages are built once from the package and a fresh boundary. Each evaluator receives its
 own copy, so neither can see, or change, what the other is sent (BR-02, BR-03, TC-07). The two
-retry loops run in parallel. Their outcomes go to ``decide``, which holds the only scoring
-logic. A valid pair is never re-run (BR-09).
+retry loops run in parallel in a task group. Their outcomes go to ``decide``, which holds the
+only scoring logic. A valid pair is never re-run (BR-09).
 """
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from decimal import Decimal
+from typing import Any
 
 from app.evaluation.adapters import EvaluatorAdapter
 from app.evaluation.prompts import PROMPT_VERSION, Message, build_messages, new_boundary
@@ -64,7 +65,7 @@ async def evaluate(  # noqa: PLR0913 - test seams for sleep, jitter and clock
     boundary = new_boundary()
     messages = build_messages(package, boundary)
 
-    def run(adapter: EvaluatorAdapter) -> Awaitable[EvaluatorRun]:
+    def run(adapter: EvaluatorAdapter) -> Coroutine[Any, Any, EvaluatorRun]:
         return run_with_retries(
             adapter,
             _copy(messages),
@@ -75,7 +76,12 @@ async def evaluate(  # noqa: PLR0913 - test seams for sleep, jitter and clock
             clock=clock,
         )
 
-    run_a, run_b = await asyncio.gather(run(evaluator_a), run(evaluator_b))
+    # A TaskGroup cancels the sibling if one run is cancelled, so no evaluator is left orphaned.
+    # run_with_retries itself never raises for adapter failures.
+    async with asyncio.TaskGroup() as group:
+        task_a = group.create_task(run(evaluator_a))
+        task_b = group.create_task(run(evaluator_b))
+    run_a, run_b = task_a.result(), task_b.result()
     verification = decide(
         run_a.outcome,
         run_b.outcome,

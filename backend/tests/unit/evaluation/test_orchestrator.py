@@ -198,3 +198,20 @@ async def test_tc07_requests_are_byte_identical_apart_from_the_model_and_isolate
     assert b"A-ONLY-OUTPUT-MARKER" not in raw_b
     parsed: dict[str, Any] = json.loads(raw_a)
     assert parsed["messages"] == list(job.messages)
+
+
+class Broken:
+    model = "model-a"
+
+    async def call(self, messages: list[Message]) -> CallResult:
+        msg = "adapter bug"
+        raise RuntimeError(msg)
+
+
+async def test_a_crashing_evaluator_fails_closed_and_the_other_still_completes() -> None:
+    b = FixtureEvaluator("model-b", [raw_output(B85)])
+    job = await evaluate(sample_package(), Broken(), b, policy=FAST)
+    assert job.verification.decision is Decision.MANUAL_REVIEW
+    assert [str(r) for r in job.verification.reasons] == ["EVALUATOR_A_FAILED:PROVIDER_ERROR"]
+    assert len(job.run_a.attempts) == 3
+    assert len(b.calls) == 1
