@@ -38,6 +38,8 @@ class CriterionGap:
 
 @dataclass(frozen=True, slots=True)
 class Comparison:
+    """SA, SB, D and the criterion gaps for two VALID outputs, all exact and unrounded."""
+
     sa: Decimal
     sb: Decimal
     d: Decimal

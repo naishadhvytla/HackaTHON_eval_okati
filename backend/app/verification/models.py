@@ -28,6 +28,8 @@ class Band(BaseModel):
 
 
 class Criterion(BaseModel):
+    """One rubric criterion: an ID, a name, its maximum marks and band descriptions."""
+
     model_config = _MODEL_CONFIG
 
     criterion_id: str = Field(pattern=_CRITERION_ID_PATTERN)

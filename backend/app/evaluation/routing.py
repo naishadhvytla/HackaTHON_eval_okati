@@ -22,6 +22,8 @@ from app.verification.reasons import Reason, ReasonCode
 
 
 class Route(StrEnum):
+    """Where a job goes next."""
+
     AUTO_FINALIZE = "AUTO_FINALIZE"
     MANUAL_REVIEW = "MANUAL_REVIEW"
 

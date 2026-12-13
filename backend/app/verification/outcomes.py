@@ -11,6 +11,8 @@ from app.verification.gates import OutputValidation
 
 
 class FailureKind(StrEnum):
+    """Why an evaluator call failed after every permitted attempt."""
+
     TIMEOUT = "TIMEOUT"
     RATE_LIMITED = "RATE_LIMITED"
     TRANSPORT = "TRANSPORT"

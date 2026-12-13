@@ -8,6 +8,8 @@ from enum import StrEnum
 
 
 class ReasonCode(StrEnum):
+    """Stable reason codes. Each value equals its name."""
+
     # Gate 1: schema
     SCHEMA_INVALID = "SCHEMA_INVALID"
     # Gate 2: rubric version
@@ -60,6 +62,8 @@ class Reason:
 
 
 class GateStatus(StrEnum):
+    """A gate outcome. NOT_EVALUATED occurs only for gates 2 to 7 after a schema failure."""
+
     PASSED = "PASSED"
     FAILED = "FAILED"
     NOT_EVALUATED = "NOT_EVALUATED"

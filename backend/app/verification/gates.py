@@ -35,6 +35,8 @@ _INVISIBLE_LETTERS: Final = frozenset(map(chr, (0x115F, 0x1160, 0x3164, 0xFFA0))
 
 
 class ValidationStatus(StrEnum):
+    """VALID only if all seven gates passed."""
+
     VALID = "VALID"
     INVALID = "INVALID"
 

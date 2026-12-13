@@ -39,6 +39,8 @@ D_THRESHOLD: Final = Decimal("5.00")
 
 
 class Decision(StrEnum):
+    """The verification decision for one job (FR-11)."""
+
     AUTO_FINALIZED = "AUTO_FINALIZED"
     MANUAL_REVIEW = "MANUAL_REVIEW"
 
