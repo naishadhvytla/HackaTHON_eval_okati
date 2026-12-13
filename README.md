@@ -5,14 +5,14 @@ Dual Lens scores each hackathon submission with **two independent LLM evaluators
 - A result is auto-finalized only when both outputs are valid, nothing is flagged, no single criterion differs too much, and the two totals are within **5.00 marks** of each other.
 - Every other case goes to a human judge.
 
-**Status:** Phase 0 (plan and scaffold). See [`docs/PLAN.md`](docs/PLAN.md).
+**Status:** Phase 1 complete (verification engine). See [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Prerequisites (Windows)
 
 | Tool | Version | Notes |
 |---|---|---|
 | [uv](https://docs.astral.sh/uv/) | 0.12 or later | Installs and manages Python 3.12 for the backend |
-| Node.js | 22 or later | For the Next.js frontend |
+| Node.js | 24.15 or later | For the Next.js frontend (Vitest 5 and jsdom 31 need it) |
 | Git | any recent | |
 | Docker Desktop | any recent | From Phase 3, for the local Postgres used by integration tests |
 

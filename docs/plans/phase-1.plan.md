@@ -238,7 +238,7 @@ There is no product code yet. These are the conventions set in Phase 0:
 
 ### 1.7 Decision-table demo
 - **Action:** `scripts/demo_threshold.py` builds the §5.2 cases on the builders' rubric. For each case it prints SA, SB, D, the condition, the decision and the final score. A test checks the printed decisions.
-- **Validate:** `cd backend; uv run python scripts/demo_threshold.py`
+- **Validate:** `cd backend; uv run python -m scripts.demo_threshold`
 - **Commit:** `feat(scripts): add decision-matrix demo`
 
 ### 1.8 Reviews and checkpoint
@@ -270,7 +270,7 @@ There is no product code yet. These are the conventions set in Phase 0:
 cd backend; uv run ruff check .; uv run ruff format --check .; uv run mypy
 cd backend; uv run pytest --cov --cov-report=term-missing
 cd backend; uv run coverage report --include="app/verification/*,app/evaluation/routing.py" --fail-under=100
-cd backend; uv run python scripts/demo_threshold.py
+cd backend; uv run python -m scripts.demo_threshold
 ```
 
 ## Decisions this plan adds (written to `docs/DECISIONS.md` on approval)

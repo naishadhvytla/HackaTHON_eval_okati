@@ -107,7 +107,13 @@ From Phase 1 on, also check the 100% coverage modules:
 cd backend; uv run coverage report --include="app/verification/*,app/evaluation/routing.py,app/domain/*" --fail-under=100
 ```
 
-**Frontend** (Node 22 or later):
+Print the SRS 5.2 decision matrix as the engine computes it (no key needed):
+
+```powershell
+cd backend; uv run python -m scripts.demo_threshold
+```
+
+**Frontend** (Node 24.15 or later; Vitest 5 needs it):
 
 ```powershell
 cd frontend; npm ci
