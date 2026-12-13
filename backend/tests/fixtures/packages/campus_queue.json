@@ -1,0 +1,127 @@
+{
+  "package_version": "1",
+  "problem_statement": "Campus Queue Intelligence: reduce waiting time at campus service counters such as the canteen, library desk and fee office, using data the campus already has.",
+  "rubric": {
+    "rubric_id": "CAA-HACK-GEN",
+    "version": "CAA-HACK-GEN@1.0",
+    "criteria": [
+      {
+        "criterion_id": "C1",
+        "name": "Problem understanding",
+        "description": "How well the team shows problem understanding.",
+        "max_marks": "15",
+        "bands": [
+          {
+            "label": "Strong",
+            "description": "Clear, specific evidence throughout."
+          }
+        ]
+      },
+      {
+        "criterion_id": "C2",
+        "name": "Solution design",
+        "description": "How well the team shows solution design.",
+        "max_marks": "20",
+        "bands": [
+          {
+            "label": "Strong",
+            "description": "Clear, specific evidence throughout."
+          }
+        ]
+      },
+      {
+        "criterion_id": "C3",
+        "name": "Implementation",
+        "description": "How well the team shows implementation.",
+        "max_marks": "25",
+        "bands": [
+          {
+            "label": "Strong",
+            "description": "Clear, specific evidence throughout."
+          }
+        ]
+      },
+      {
+        "criterion_id": "C4",
+        "name": "Innovation and use of AI",
+        "description": "How well the team shows innovation and use of ai.",
+        "max_marks": "20",
+        "bands": [
+          {
+            "label": "Strong",
+            "description": "Clear, specific evidence throughout."
+          }
+        ]
+      },
+      {
+        "criterion_id": "C5",
+        "name": "Impact",
+        "description": "How well the team shows impact.",
+        "max_marks": "10",
+        "bands": [
+          {
+            "label": "Strong",
+            "description": "Clear, specific evidence throughout."
+          }
+        ]
+      },
+      {
+        "criterion_id": "C6",
+        "name": "Documentation and presentation",
+        "description": "How well the team shows documentation and presentation.",
+        "max_marks": "10",
+        "bands": [
+          {
+            "label": "Strong",
+            "description": "Clear, specific evidence throughout."
+          }
+        ]
+      }
+    ]
+  },
+  "prompt_version": "dual-lens-eval-test",
+  "units": [
+    {
+      "unit_id": "F1:p1:s1",
+      "source_file": "F1",
+      "location": "page 1, section 1",
+      "kind": "text",
+      "text": "Lunch queues at the canteen average 25 minutes."
+    },
+    {
+      "unit_id": "F1:p2:s1",
+      "source_file": "F1",
+      "location": "page 2, section 1",
+      "kind": "text",
+      "text": "A forecasting service predicts queue length."
+    },
+    {
+      "unit_id": "F1:p3:s1",
+      "source_file": "F1",
+      "location": "page 3, section 1",
+      "kind": "text",
+      "text": "The prototype is a FastAPI service with a dashboard."
+    },
+    {
+      "unit_id": "F2:s1",
+      "source_file": "F2",
+      "location": "README, Overview",
+      "kind": "text",
+      "text": "Run with docker compose up; tests cover the predictor."
+    },
+    {
+      "unit_id": "F2:s2",
+      "source_file": "F2",
+      "location": "README, Results",
+      "kind": "text",
+      "text": "In a two-week pilot, average wait fell to 14 minutes."
+    }
+  ],
+  "truncation": {
+    "truncated": false,
+    "original_chars": 250,
+    "kept_chars": 250,
+    "dropped_unit_ids": []
+  },
+  "prescan_flags": []
+}

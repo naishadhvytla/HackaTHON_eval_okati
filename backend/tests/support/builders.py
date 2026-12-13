@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
+from app.package.models import EvidenceUnit, FrozenPackage, TruncationRecord
 from app.verification.gates import validate_output
 from app.verification.models import Band, Criterion, Rubric
 from app.verification.outcomes import Completed
@@ -141,3 +142,42 @@ def completed(
     return Completed(
         validate_output(raw_output(scores, **overrides), rubric or sample_rubric(), EVIDENCE_IDS)
     )
+
+
+PROBLEM_STATEMENT = (
+    "Campus Queue Intelligence: reduce waiting time at campus service counters such as the "
+    "canteen, library desk and fee office, using data the campus already has."
+)
+PROMPT_VERSION_FOR_TESTS = "dual-lens-eval-test"
+_UNITS = (
+    ("F1:p1:s1", "F1", "page 1, section 1", "Lunch queues at the canteen average 25 minutes."),
+    ("F1:p2:s1", "F1", "page 2, section 1", "A forecasting service predicts queue length."),
+    ("F1:p3:s1", "F1", "page 3, section 1", "The prototype is a FastAPI service with a dashboard."),
+    ("F2:s1", "F2", "README, Overview", "Run with docker compose up; tests cover the predictor."),
+    ("F2:s2", "F2", "README, Results", "In a two-week pilot, average wait fell to 14 minutes."),
+)
+
+
+def sample_units() -> tuple[EvidenceUnit, ...]:
+    return tuple(
+        EvidenceUnit(unit_id=uid, source_file=src, location=loc, kind="text", text=text)
+        for uid, src, loc, text in _UNITS
+    )
+
+
+def sample_package(**overrides: Any) -> FrozenPackage:
+    """A frozen package whose evidence-unit IDs equal EVIDENCE_IDS."""
+    units = sample_units()
+    fields: dict[str, Any] = {
+        "problem_statement": PROBLEM_STATEMENT,
+        "rubric": sample_rubric(),
+        "prompt_version": PROMPT_VERSION_FOR_TESTS,
+        "units": units,
+        "truncation": TruncationRecord(
+            truncated=False,
+            original_chars=sum(len(u.text) for u in units),
+            kept_chars=sum(len(u.text) for u in units),
+        ),
+    }
+    fields.update(overrides)
+    return FrozenPackage(**fields)
