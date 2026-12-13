@@ -76,7 +76,8 @@ class CriterionAssessment(BaseModel):
 
     model_config = _MODEL_CONFIG
 
-    criterion_id: str
+    # A short token: unknown IDs become reason subjects on the audit record (UNKNOWN_CRITERIA:<id>).
+    criterion_id: str = Field(pattern=_CRITERION_ID_PATTERN)
     # NaN and Infinity are let through on purpose, so that gate 4 can report them (DEC-46).
     score: Decimal = Field(allow_inf_nan=True)
     evidence_refs: tuple[str, ...] = Field(strict=False)

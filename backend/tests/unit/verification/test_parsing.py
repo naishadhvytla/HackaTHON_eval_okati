@@ -91,6 +91,15 @@ def test_nan_and_infinity_tokens_parse_so_gate_4_can_report_them(token: str) -> 
     assert not result.output.criteria[0].score.is_finite()
 
 
+@pytest.mark.parametrize("bad_id", ["C1; DROP TABLE", "", "x" * 33])
+def test_assessment_criterion_id_must_be_a_short_token(bad_id: str) -> None:
+    # Criterion IDs become reason subjects (UNKNOWN_CRITERIA:<id>) on the audit record.
+    data = output_dict(A82)
+    data["criteria"][0]["criterion_id"] = bad_id
+    result = parse_evaluator_output(to_json(data))
+    assert result.errors == ("criteria.0.criterion_id:string_pattern_mismatch",)
+
+
 def test_errors_never_echo_the_input() -> None:
     data = output_dict(A82)
     data["criteria"][0]["score"] = "SECRET-LOOKING-VALUE-123"
