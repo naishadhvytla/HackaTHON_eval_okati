@@ -69,7 +69,7 @@ quote-style = "double"
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["app", "tests"]
+files = ["app", "tests", "scripts"]
 mypy_path = "."
 explicit_package_bases = true
 warn_unreachable = true
