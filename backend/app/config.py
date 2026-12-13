@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Final, Literal, Self
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.verification.scoring import DEFAULT_GAP_LIMIT, check_gap_limit
@@ -43,6 +43,8 @@ class Settings(BaseSettings):
         env_ignore_empty=True,
         extra="ignore",
         frozen=True,
+        # Never echo raw input (which includes the key) in a validation error (SEC-05).
+        hide_input_in_errors=True,
     )
 
     app_env: Literal["development", "test", "production"] = "development"
@@ -69,12 +71,24 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _refuse_unsafe(self) -> Self:
+        names = (
+            self.evaluator_a_model,
+            self.evaluator_a_provider,
+            self.evaluator_b_model,
+            self.evaluator_b_provider,
+        )
+        if any(not name.strip() for name in names):
+            msg = "evaluator models and providers cannot be blank"
+            raise ValueError(msg)
         provider_a = self.evaluator_a_provider.strip().casefold()
         if provider_a == self.evaluator_b_provider.strip().casefold():
             msg = "the two evaluators must use different providers (BD-05)"
             raise ValueError(msg)
-        if self.evaluator_a_model.strip() == self.evaluator_b_model.strip():
+        if self.evaluator_a_model.strip().casefold() == self.evaluator_b_model.strip().casefold():
             msg = "the two evaluators must each use a different model ID"
+            raise ValueError(msg)
+        if self.app_env == "production" and self.evaluator_mode != "live":
+            msg = "production must run in live mode, never on recorded fixtures"
             raise ValueError(msg)
         if self.evaluator_mode == "live":
             self._check_live_gateway()
@@ -90,12 +104,36 @@ class Settings(BaseSettings):
             msg = "live mode needs LLM_BASE_URL and LLM_API_KEY"
             raise ValueError(msg)
         url = urlparse(self.llm_base_url)
+        if not url.hostname or url.username is not None or url.password is not None:
+            msg = "LLM_BASE_URL needs a host name and must not embed credentials"
+            raise ValueError(msg)
         if url.scheme != "https" and url.hostname not in _LOCAL_HOSTS:
             msg = "LLM_BASE_URL must use https (http is allowed only on localhost)"
             raise ValueError(msg)
 
 
+class ConfigurationError(Exception):
+    """Settings are invalid. The message names fields and problems, never input values."""
+
+
+def load_settings() -> Settings:
+    """Read settings, turning a validation error into a ConfigurationError with no inputs.
+
+    Pydantic keeps the raw input (including the key) in ValidationError.errors(). This
+    function is the only place settings are loaded for the app and scripts, so no caller can
+    log that input by accident (SEC-05).
+    """
+    try:
+        return Settings()
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in err['loc']) or 'settings'}: {err['msg']}"
+            for err in exc.errors(include_input=False, include_url=False, include_context=False)
+        )
+        raise ConfigurationError(problems) from None
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     """Return the process-wide settings, read once."""
-    return Settings()
+    return load_settings()

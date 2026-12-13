@@ -11,8 +11,7 @@ import sys
 from pathlib import Path
 from typing import Final
 
-from pydantic import ValidationError
-
+from app import config
 from app.config import Settings
 from app.evaluation.gateway import ClientFactory, build_client, build_live_evaluators, policy_from
 from app.evaluation.orchestrator import JobEvaluation, evaluate
@@ -50,17 +49,14 @@ def summarize(job: JobEvaluation) -> str:
 
 
 def load_settings() -> Settings:
-    return Settings()
+    return config.load_settings()
 
 
 def main() -> int:
     try:
         settings = load_settings()
-    except ValidationError as exc:
-        print(
-            f"Configuration error ({exc.error_count()} problem(s)); "
-            "check .env against .env.example."
-        )
+    except config.ConfigurationError as exc:
+        print(f"Configuration error: {exc}. Check .env against .env.example.")
         return 2
     if settings.evaluator_mode != "live":
         print(

@@ -19,8 +19,8 @@ from typing import Any
 import openai
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
-from pydantic import ValidationError
 
+from app import config
 from app.config import Settings
 from app.evaluation.adapters import classify
 from app.evaluation.gateway import ClientFactory, build_client
@@ -93,17 +93,14 @@ def render(results: list[ProbeResult]) -> str:
 
 
 def load_settings() -> Settings:
-    return Settings()
+    return config.load_settings()
 
 
 def main() -> int:
     try:
         settings = load_settings()
-    except ValidationError as exc:
-        print(
-            f"Configuration error ({exc.error_count()} problem(s)); "
-            "check .env against .env.example."
-        )
+    except config.ConfigurationError as exc:
+        print(f"Configuration error: {exc}. Check .env against .env.example.")
         return 2
     if settings.evaluator_mode != "live":
         print("Set EVALUATOR_MODE=live, LLM_BASE_URL and LLM_API_KEY in .env to probe the gateway.")

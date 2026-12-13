@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from app.config import Settings, get_settings
+from app.config import ConfigurationError, Settings, get_settings, load_settings
 
 BASE: dict[str, Any] = {
     "evaluator_a_model": "claude-haiku-5-5",
@@ -130,3 +130,54 @@ def test_get_settings_reads_once_from_the_environment(monkeypatch: pytest.Monkey
         assert first.evaluator_b_model == "gpt-6-luna"
     finally:
         get_settings.cache_clear()
+
+
+def test_validation_error_text_never_contains_the_api_key() -> None:
+    with pytest.raises(ValidationError) as raised:
+        make(**LIVE, evaluator_b_model="claude-haiku-5-5")
+    assert "test-key-not-real" not in str(raised.value)
+
+
+def test_load_settings_reports_problems_without_any_input_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # SEC-05: pydantic keeps raw input (the key) in errors(); load_settings must not pass it on.
+    for key, value in {**BASE, **LIVE, "evaluator_b_model": "claude-haiku-5-5"}.items():
+        monkeypatch.setenv(key.upper(), value)
+    monkeypatch.setattr(Settings, "model_config", {**Settings.model_config, "env_file": None})
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings()
+    error = raised.value
+    assert "different model" in str(error)
+    assert "test-key-not-real" not in str(error)
+    assert "test-key-not-real" not in repr(error.args)
+    assert error.__cause__ is None
+    assert error.__suppress_context__ is True
+
+
+def test_production_requires_live_mode() -> None:
+    with pytest.raises(ValidationError, match="production"):
+        make(app_env="production")
+    assert make(app_env="production", **LIVE).app_env == "production"
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["evaluator_a_model", "evaluator_a_provider", "evaluator_b_model", "evaluator_b_provider"],
+)
+def test_blank_model_or_provider_is_refused(field: str) -> None:
+    with pytest.raises(ValidationError, match="blank"):
+        make(**{field: "   "})
+
+
+def test_model_ids_are_compared_ignoring_case() -> None:
+    with pytest.raises(ValidationError, match="different model"):
+        make(evaluator_b_model="CLAUDE-HAIKU-5-5")
+
+
+@pytest.mark.parametrize(
+    "url", ["https://", "https:///v1", "https://user:pass@gateway.example.test/v1"]
+)
+def test_gateway_url_needs_a_host_and_no_embedded_credentials(url: str) -> None:
+    with pytest.raises(ValidationError, match="LLM_BASE_URL"):
+        make(**{**LIVE, "llm_base_url": url})

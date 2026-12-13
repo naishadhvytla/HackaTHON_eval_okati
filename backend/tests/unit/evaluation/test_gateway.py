@@ -49,3 +49,21 @@ def test_policy_comes_from_settings() -> None:
     assert policy.retry.max_attempts == 2
     assert policy.retry.timeout_seconds == 90
     assert policy.gap_limit == Decimal("0.35")
+
+
+def test_client_ignores_ambient_openai_org_and_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    # These would otherwise be sent as headers to a third-party gateway.
+    monkeypatch.setenv("OPENAI_ORG_ID", "org-ambient")
+    monkeypatch.setenv("OPENAI_PROJECT_ID", "proj-ambient")
+    client = build_client(settings())
+    assert client.organization is None
+    assert client.project is None
+    headers = client.default_headers
+    assert "OpenAI-Organization" not in headers or not isinstance(
+        headers["OpenAI-Organization"], str
+    )
+
+
+def test_client_does_not_follow_redirects() -> None:
+    client = build_client(settings())
+    assert client._client.follow_redirects is False

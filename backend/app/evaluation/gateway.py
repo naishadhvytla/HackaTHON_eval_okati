@@ -7,7 +7,7 @@ client.
 
 from collections.abc import Callable
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
 from app.config import Settings
 from app.evaluation.adapters import OpenAICompatibleEvaluator
@@ -21,12 +21,19 @@ def build_client(settings: Settings) -> AsyncOpenAI:
     if settings.evaluator_mode != "live" or not settings.llm_base_url or not settings.llm_api_key:
         msg = "a gateway client needs live mode with LLM_BASE_URL and LLM_API_KEY"
         raise ValueError(msg)
-    return AsyncOpenAI(
+    client = AsyncOpenAI(
         api_key=settings.llm_api_key.get_secret_value(),
         base_url=settings.llm_base_url,
         max_retries=0,
         timeout=float(settings.llm_timeout_seconds),
+        # A trusted gateway never redirects a POST; refusing redirects keeps evidence on one host.
+        http_client=DefaultAsyncHttpxClient(follow_redirects=False),
     )
+    # The SDK falls back to OPENAI_ORG_ID / OPENAI_PROJECT_ID from the environment; never send
+    # those headers to a third-party gateway.
+    client.organization = None
+    client.project = None
+    return client
 
 
 def build_live_evaluators(

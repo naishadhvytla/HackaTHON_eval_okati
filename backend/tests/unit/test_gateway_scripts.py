@@ -8,7 +8,7 @@ import httpx2
 import pytest
 from openai import AsyncOpenAI
 
-from app.config import Settings
+from app.config import ConfigurationError, Settings
 from app.verification.decide import Decision
 from scripts import probe_gateway, smoke_live
 from tests.support.builders import A82, B85, raw_output
@@ -121,15 +121,10 @@ def test_scripts_report_configuration_errors_without_a_traceback(
     script: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def broken() -> Settings:
-        return Settings(_env_file=None)  # required evaluator settings are missing
+        raise ConfigurationError("evaluator_a_model: Field required")
 
     monkeypatch.setattr(script, "load_settings", broken)
-    for name in (
-        "EVALUATOR_A_MODEL",
-        "EVALUATOR_A_PROVIDER",
-        "EVALUATOR_B_MODEL",
-        "EVALUATOR_B_PROVIDER",
-    ):
-        monkeypatch.delenv(name, raising=False)
     assert script.main() == 2
-    assert "configuration" in capsys.readouterr().out.lower()
+    out = capsys.readouterr().out.lower()
+    assert "configuration" in out
+    assert "evaluator_a_model" in out
