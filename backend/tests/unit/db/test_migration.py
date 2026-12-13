@@ -1,0 +1,66 @@
+"""Migration 0001, checked as offline SQL (no Postgres needed): tables, triggers, downgrade."""
+
+import re
+from io import StringIO
+from pathlib import Path
+
+import pytest
+from alembic.config import Config
+
+from alembic import command
+from app.db.models import Base
+
+BACKEND = Path(__file__).resolve().parents[3]
+APPEND_ONLY = {
+    "audit_logs",
+    "evaluations",
+    "criterion_scores",
+    "evidence_references",
+    "verification_results",
+    "manual_reviews",
+    "corrections",
+    "evaluation_packages",
+}
+
+
+def _offline(monkeypatch: pytest.MonkeyPatch, direction: str) -> str:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    buffer = StringIO()
+    config = Config(str(BACKEND / "alembic.ini"), output_buffer=buffer)
+    config.set_main_option("script_location", str(BACKEND / "alembic"))
+    if direction == "up":
+        command.upgrade(config, "head", sql=True)
+    else:
+        command.downgrade(config, "0001:base", sql=True)
+    return buffer.getvalue()
+
+
+def test_migration_creates_exactly_the_model_tables(monkeypatch: pytest.MonkeyPatch) -> None:
+    sql = _offline(monkeypatch, "up")
+    created = set(re.findall(r"CREATE TABLE (\w+)", sql)) - {"alembic_version"}
+    assert created == set(Base.metadata.tables)
+
+
+def test_append_only_tables_reject_update_delete_and_truncate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sql = _offline(monkeypatch, "up")
+    assert "CREATE FUNCTION forbid_change()" in sql
+    for table in APPEND_ONLY:
+        assert f"CREATE TRIGGER {table}_append_only BEFORE UPDATE OR DELETE ON {table}" in sql
+        assert f"CREATE TRIGGER {table}_no_truncate BEFORE TRUNCATE ON {table}" in sql
+
+
+def test_approved_rubrics_and_their_criteria_are_guarded(monkeypatch: pytest.MonkeyPatch) -> None:
+    sql = _offline(monkeypatch, "up")
+    assert "CREATE TRIGGER rubrics_immutable_once_approved" in sql
+    assert "CREATE TRIGGER rubric_criteria_immutable_once_approved" in sql
+    assert "OLD.state = 'APPROVED' AND NEW.state = 'SUPERSEDED'" in sql
+
+
+def test_downgrade_removes_everything(monkeypatch: pytest.MonkeyPatch) -> None:
+    sql = _offline(monkeypatch, "down")
+    dropped = set(re.findall(r"DROP TABLE (\w+)", sql))
+    assert set(Base.metadata.tables) <= dropped
+    for function in ("forbid_change", "guard_rubric", "guard_rubric_criteria"):
+        assert f"DROP FUNCTION IF EXISTS {function}()" in sql
