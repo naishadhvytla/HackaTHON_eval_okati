@@ -1,0 +1,48 @@
+# ---- Secrets: never commit (SEC-05)
+.env
+.env.*
+!.env.example
+
+# ---- Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# ---- Node / Next.js (frontend/.gitignore adds the Next-specific entries)
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# ---- Playwright
+playwright-report/
+test-results/
+blob-report/
+
+# ---- Gold set: real graded student work never goes in git (only templates do)
+gold/data/
+gold/**/*.private.*
+
+# ---- Live-run evidence may contain real model outputs; review before committing
+docs/evidence/**/live/
+
+# ---- OS and editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# ---- Claude Code local settings
+.claude/settings.local.json
+
+# ---- Logs
+*.log

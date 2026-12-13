@@ -1,0 +1,14 @@
+# Store text with LF so hashed fixtures (packages, recorded outputs) are byte-identical on every OS.
+* text=auto eol=lf
+
+# PowerShell scripts keep CRLF for Windows PowerShell 5.1 compatibility.
+*.ps1 text eol=crlf
+
+# Binary documents and images
+*.pdf  binary
+*.docx binary
+*.pptx binary
+*.png  binary
+*.jpg  binary
+*.ico  binary
+*.mp4  binary
