@@ -1,8 +1,10 @@
 """The decision-matrix demo reproduces SRS section 5.2 row for row."""
 
+from decimal import Decimal
+
 import pytest
 
-from scripts.demo_threshold import main, matrix_rows
+from scripts.demo_threshold import format_exact, main, matrix_rows
 
 EXPECTED = [
     ("1", "82.00", "85.00", "3.00", "AUTO_FINALIZED", "83.5"),
@@ -38,3 +40,12 @@ def test_main_prints_the_table(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Decision" in out
     assert "AUTO_FINALIZATION_ENABLED" in out
     assert len([line for line in out.splitlines() if line[:1].isdigit()]) == 9
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [("3", "3.00"), ("85.01", "85.01"), ("5.004", "5.004"), ("82.5", "82.50")],
+)
+def test_scores_are_shown_exactly_never_rounded_for_display(value: str, shown: str) -> None:
+    # A D of 5.004 must not print as 5.00 next to a MANUAL_REVIEW decision.
+    assert format_exact(Decimal(value)) == shown

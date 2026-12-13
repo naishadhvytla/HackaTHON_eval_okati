@@ -8,6 +8,7 @@ network.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 
 from app.evaluation.routing import route
 from app.verification.decide import decide
@@ -43,6 +44,13 @@ class Row:
     final_score: str
 
 
+def format_exact(value: Decimal) -> str:
+    """Show at least two decimal places, never rounded: 3 shows as 3.00, 5.004 as 5.004."""
+    exponent = value.as_tuple().exponent
+    places = max(2, -exponent) if isinstance(exponent, int) else 2
+    return f"{value:.{places}f}"
+
+
 def _side(outcome: EvaluatorOutcome) -> str:
     """One evaluator's column: its server-recomputed total, or why there is none."""
     if isinstance(outcome, Failed):
@@ -52,7 +60,7 @@ def _side(outcome: EvaluatorOutcome) -> str:
     output = outcome.validation.output
     if output is None or not outcome.validation.is_valid:
         return "INVALID"
-    return f"{server_total(output):.2f}"
+    return format_exact(server_total(output))
 
 
 def _row(
@@ -63,7 +71,7 @@ def _row(
         case=case,
         a=_side(a),
         b=_side(b),
-        d="not used" if result.comparison is None else f"{result.comparison.d:.2f}",
+        d="not used" if result.comparison is None else format_exact(result.comparison.d),
         condition=", ".join(str(r) for r in result.reasons) or "valid, no flags",
         decision=result.decision.value,
         final_score="set by judge" if result.final_score is None else str(result.final_score),
@@ -93,7 +101,7 @@ def matrix_rows() -> list[Row]:
             b="none",
             d="not used",
             condition=", ".join(str(r) for r in unsupported.reasons),
-            decision="UNSUPPORTED",
+            decision=str(unsupported.reasons[0]),
             final_score="no marks assigned",
         ),
     ]
