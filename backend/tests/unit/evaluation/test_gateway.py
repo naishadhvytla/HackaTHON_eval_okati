@@ -1,0 +1,51 @@
+"""Gateway wiring from settings: one client per evaluator, SDK retries off (DEC-18, SEC-05)."""
+
+from decimal import Decimal
+from typing import Any
+
+import pytest
+
+from app.config import Settings
+from app.evaluation.gateway import build_client, build_live_evaluators, policy_from
+
+LIVE: dict[str, Any] = {
+    "evaluator_a_model": "claude-haiku-5-5",
+    "evaluator_a_provider": "anthropic",
+    "evaluator_b_model": "gpt-6-luna",
+    "evaluator_b_provider": "openai",
+    "evaluator_mode": "live",
+    "llm_base_url": "https://gateway.example.test/v1",
+    "llm_api_key": "test-key-not-real",
+    "llm_timeout_seconds": 90,
+    "llm_max_attempts": 2,
+    "criterion_gap_limit": Decimal("0.35"),
+}
+
+
+def settings(**overrides: Any) -> Settings:
+    return Settings(_env_file=None, **{**LIVE, **overrides})
+
+
+def test_client_uses_the_gateway_url_and_turns_sdk_retries_off() -> None:
+    client = build_client(settings())
+    assert str(client.base_url).startswith("https://gateway.example.test/v1")
+    assert client.max_retries == 0
+    assert client.api_key == "test-key-not-real"
+
+
+def test_client_is_refused_outside_live_mode() -> None:
+    with pytest.raises(ValueError, match="live mode"):
+        build_client(settings(evaluator_mode="fixture"))
+
+
+def test_each_evaluator_gets_its_own_client_and_model() -> None:
+    evaluator_a, evaluator_b = build_live_evaluators(settings())
+    assert (evaluator_a.model, evaluator_b.model) == ("claude-haiku-5-5", "gpt-6-luna")
+    assert evaluator_a._client is not evaluator_b._client
+
+
+def test_policy_comes_from_settings() -> None:
+    policy = policy_from(settings())
+    assert policy.retry.max_attempts == 2
+    assert policy.retry.timeout_seconds == 90
+    assert policy.gap_limit == Decimal("0.35")
