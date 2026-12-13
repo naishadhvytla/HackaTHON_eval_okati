@@ -1,0 +1,86 @@
+"""Appending to, and checking, the stored audit chain (FR-18, TC-25, TC-26).
+
+``append_audit`` must run inside the caller's transaction, the same one as the scoring action.
+A transaction-scoped advisory lock serialises appends, so two writers can never fork the chain.
+If the append fails, the whole transaction rolls back, and so does the action (TC-25).
+"""
+
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Final
+
+from sqlalchemy import insert, select, text
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from app.audit.chain import (
+    GENESIS_HASH,
+    AuditEvent,
+    ChainedRow,
+    ChainReport,
+    build_chain,
+    verify_chain,
+)
+from app.db.models import audit_logs
+
+# A fixed 64-bit key for pg_advisory_xact_lock ("duallens" in ASCII).
+AUDIT_LOCK_KEY: Final = 0x6475616C6C656E73
+
+
+async def append_audit(  # noqa: PLR0913 - one argument per audit field
+    connection: AsyncConnection,
+    *,
+    occurred_at: datetime,
+    actor_id: str | None,
+    actor_role: str,
+    action: str,
+    entity_type: str,
+    entity_id: str,
+    details: Mapping[str, object],
+) -> ChainedRow:
+    if not connection.in_transaction():
+        msg = "append_audit must run inside the scoring action's transaction"
+        raise RuntimeError(msg)
+    await connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": AUDIT_LOCK_KEY})
+    head = (
+        await connection.execute(
+            select(audit_logs.c.sequence, audit_logs.c.row_hash)
+            .order_by(audit_logs.c.sequence.desc())
+            .limit(1)
+        )
+    ).first()
+    sequence = 1 if head is None else head.sequence + 1
+    previous = GENESIS_HASH if head is None else head.row_hash
+    event = AuditEvent(
+        sequence=sequence,
+        occurred_at=occurred_at,
+        actor_id=actor_id,
+        actor_role=actor_role,
+        action=action,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        details=details,
+    )
+    (row,) = build_chain([event], previous_hash=previous)
+    await connection.execute(
+        insert(audit_logs).values(
+            sequence=row.sequence,
+            event_json=row.event_json,
+            previous_hash=row.previous_hash,
+            row_hash=row.row_hash,
+        )
+    )
+    return row
+
+
+async def verify_stored_chain(connection: AsyncConnection) -> ChainReport:
+    """Read the whole chain in order and verify it (the admin chain check, UC-14)."""
+    result = await connection.execute(
+        select(
+            audit_logs.c.sequence,
+            audit_logs.c.event_json,
+            audit_logs.c.previous_hash,
+            audit_logs.c.row_hash,
+        ).order_by(audit_logs.c.sequence)
+    )
+    rows = [ChainedRow(r.sequence, r.event_json, r.previous_hash, r.row_hash) for r in result]
+    return verify_chain(rows)

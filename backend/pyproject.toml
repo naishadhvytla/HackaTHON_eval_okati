@@ -96,7 +96,15 @@ warn_required_dynamic_aliases = true
 minversion = "9.0"
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+    "--import-mode=importlib",
+    # Integration tests need Postgres; run them with: uv run pytest -m integration
+    "-m",
+    "not integration",
+]
 xfail_strict = true
 filterwarnings = ["error"]
 asyncio_mode = "auto"
