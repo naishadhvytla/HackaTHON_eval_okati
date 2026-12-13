@@ -13,6 +13,7 @@ This module provides four of the defence layers:
 
 import json
 import secrets
+import unicodedata
 from typing import Any, Final, Literal
 
 from app.package.models import EvidenceUnit, FrozenPackage
@@ -55,11 +56,30 @@ def new_boundary() -> str:
     return "EVIDENCE-" + secrets.token_hex(12)
 
 
+# Full-width and small-form angle brackets that render like < and >.
+_BRACKET_LOOKALIKES: Final = str.maketrans(
+    {chr(0xFF1C): "<", chr(0xFF1E): ">", chr(0xFE64): "<", chr(0xFE65): ">"}
+)
+
+
+def _drop_invisible_between_brackets(text: str) -> str:
+    """Remove format characters (zero-width spaces and the like) that sit next to a bracket."""
+    kept: list[str] = []
+    for index, ch in enumerate(text):
+        if unicodedata.category(ch) == "Cf":
+            before = kept[-1] if kept else ""
+            after = text[index + 1 : index + 2]
+            if before in ("<", ">") or after in ("<", ">"):
+                continue
+        kept.append(ch)
+    return "".join(kept)
+
+
 def _neutralize(text: str, boundary: str) -> str:
-    """Stop untrusted text from opening or closing the evidence block."""
-    return (
-        text.replace(boundary, "[marker removed]").replace("<<<", "< < <").replace(">>>", "> > >")
-    )
+    """Stop untrusted text from opening or closing the evidence block, look-alikes included."""
+    text = _drop_invisible_between_brackets(text.translate(_BRACKET_LOOKALIKES))
+    text = text.replace(boundary, "[marker removed]")
+    return text.replace("<<<", "< < <").replace(">>>", "> > >")
 
 
 def _rubric_block(rubric: Rubric) -> str:

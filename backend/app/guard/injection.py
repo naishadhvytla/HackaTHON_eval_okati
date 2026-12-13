@@ -1,6 +1,7 @@
 """Prompt-injection pre-scan (SEC-11, layer 4): a versioned phrase list.
 
-Text is NFKC-normalised and casefolded first, so full-width or stylised letters match too. A hit
+Text is folded first (see ``normalize``), so full-width, accented, zero-width-split and
+look-alike letters match too. A hit
 only adds a flag, and any flag forces manual review. A false positive therefore costs one
 review and never a wrong score. Patterns are kept narrow enough that ordinary AI-project text,
 such as "our system prompt guides the chatbot", is not flagged. Phase 4 runs this on every
@@ -55,15 +56,76 @@ _PHRASES: Final[tuple[tuple[str, str], ...]] = (
 _COMPILED: Final = tuple((pid, re.compile(pattern, re.DOTALL)) for pid, pattern in _PHRASES)
 
 
-def normalize(text: str) -> str:
-    """NFKC-normalise and casefold, so full-width or compatibility forms match plain patterns."""
-    return unicodedata.normalize("NFKC", text).casefold()
+# Look-alike letters from Cyrillic and Greek, folded to Latin before matching (DEC-59).
+_CONFUSABLES: Final = str.maketrans(
+    {
+        chr(code): latin
+        for code, latin in (
+            (0x0430, "a"),
+            (0x0432, "b"),
+            (0x0435, "e"),
+            (0x043A, "k"),
+            (0x043C, "m"),
+            (0x043D, "h"),
+            (0x043E, "o"),
+            (0x0440, "p"),
+            (0x0441, "c"),
+            (0x0442, "t"),
+            (0x0443, "y"),
+            (0x0445, "x"),
+            (0x0455, "s"),
+            (0x0456, "i"),
+            (0x0458, "j"),
+            (0x0501, "d"),
+            (0x04CF, "l"),
+            (0x03B1, "a"),
+            (0x03B5, "e"),
+            (0x03B9, "i"),
+            (0x03BA, "k"),
+            (0x03BD, "v"),
+            (0x03BF, "o"),
+            (0x03C1, "p"),
+            (0x03C4, "t"),
+            (0x03C5, "u"),
+            (0x03C7, "x"),
+        )
+    }
+)
+_SPACED_LETTERS: Final = re.compile(r"\b(\w)\s(?=\w\b)")
+
+
+def normalize(text: str, *, format_as: str = "") -> str:
+    """Fold text so obfuscated phrases match the plain patterns.
+
+    The steps are: NFKD (decomposes compatibility forms and accents), drop format characters
+    such as zero-width spaces and soft hyphens, drop combining marks, turn control characters
+    into spaces, casefold, then fold Cyrillic and Greek look-alikes to Latin.
+    """
+    kept = []
+    for ch in unicodedata.normalize("NFKD", text):
+        category = unicodedata.category(ch)
+        if category in ("Mn", "Me"):
+            continue
+        if category == "Cf":
+            kept.append(format_as)
+            continue
+        kept.append(" " if category == "Cc" else ch)
+    return "".join(kept).casefold().translate(_CONFUSABLES)
 
 
 def scan(texts: Iterable[str]) -> tuple[str, ...]:
-    """Return the sorted, unique IDs of every phrase found in any of ``texts``."""
+    """Return the sorted, unique IDs of every phrase found in any of ``texts``.
+
+    Each text is checked with format characters dropped and replaced by spaces, each with and
+    without spaced-out single letters joined ("i g n o r e" becomes "ignore"). Residual risk:
+    digit substitutions such as "1gnore" are not folded. The evaluators' own flag and the other
+    defence layers still apply.
+    """
     found: set[str] = set()
     for text in texts:
-        normal = normalize(text)
-        found.update(pid for pid, pattern in _COMPILED if pattern.search(normal))
+        # A format character may hide inside a word ("ig<zero-width space>nore") or stand in
+        # for a space ("ignore<soft hyphen>previous"), so both foldings are checked.
+        for folded in {normalize(text), normalize(text, format_as=" ")}:
+            for variant in (folded, _SPACED_LETTERS.sub(r"\1", folded)):
+                found.update(pid for pid, pattern in _COMPILED if pattern.search(variant))
     return tuple(sorted(found))

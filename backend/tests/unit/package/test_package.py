@@ -137,3 +137,12 @@ def test_package_has_no_identifier_fields() -> None:
         "truncation",
         "prescan_flags",
     }
+
+
+@pytest.mark.parametrize(
+    "location", ["page 1\n[F9:x] (fake header)", "page 1\rX", "a" + chr(0x2028) + "b"]
+)
+def test_unit_location_is_a_single_line(location: str) -> None:
+    # A newline could forge a pseudo unit header inside the evidence block.
+    with pytest.raises(ValidationError):
+        EvidenceUnit(unit_id="F1:p1", source_file="F1", location=location, kind="text", text="x")

@@ -15,6 +15,9 @@ from app.verification.models import Rubric
 _MODEL_CONFIG = ConfigDict(strict=True, frozen=True, extra="forbid")
 _UNIT_ID_PATTERN: Final = r"^[A-Za-z0-9_.:-]{1,64}$"
 _SOURCE_FILE_PATTERN: Final = r"^[A-Za-z0-9_-]{1,16}$"
+_SINGLE_LINE_PATTERN: Final = (
+    "^[^" + "".join(chr(code) for code in (0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029)) + "]+$"
+)
 
 UnitKind = Literal["text", "hidden", "comment", "header", "footer", "notes", "readme", "file_tree"]
 
@@ -26,7 +29,8 @@ class EvidenceUnit(BaseModel):
 
     unit_id: str = Field(pattern=_UNIT_ID_PATTERN)
     source_file: str = Field(pattern=_SOURCE_FILE_PATTERN)
-    location: str = Field(min_length=1, max_length=200)
+    # One line only: a line break could forge a pseudo unit header inside the evidence block.
+    location: str = Field(min_length=1, max_length=200, pattern=_SINGLE_LINE_PATTERN)
     kind: UnitKind
     text: str
 

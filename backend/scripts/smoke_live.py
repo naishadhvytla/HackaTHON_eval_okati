@@ -33,9 +33,10 @@ async def run_smoke(
 
 def summarize(job: JobEvaluation) -> str:
     verification = job.verification
+    score = "-" if verification.final_score is None else str(verification.final_score)
     lines = [
         f"Package {job.package_hash}  prompt {job.prompt_version}",
-        f"Decision {verification.decision.value}  final score {verification.final_score or '-'}",
+        f"Decision {verification.decision.value}  final score {score}",
         "Reasons " + (", ".join(str(r) for r in verification.reasons) or "none"),
     ]
     lines.extend(
