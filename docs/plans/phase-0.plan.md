@@ -364,6 +364,6 @@ cd frontend; npm run lint; npm run typecheck; npm test; npm run build
 
 ## Acceptance for this plan
 
-- [ ] You approve or modify this plan.
-- [ ] Questions 1 to 7 are answered or defaults accepted.
-- [ ] Then: Phase 0 docs, `CLAUDE.md`, scaffold, then CHECKPOINT 0.
+- [x] You approve or modify this plan.
+- [x] Questions 1 to 7 are answered or defaults accepted.
+- [x] Then: Phase 0 docs, `CLAUDE.md`, scaffold, then CHECKPOINT 0.

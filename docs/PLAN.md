@@ -12,7 +12,7 @@ The approved full-build plan, with its slices, risks and the answers to the Phas
 
 | Phase | Scope | SRS build order | Target checkpoint | Status |
 |---|---|---|---|---|
-| 0 | Orientation, plan, docs, scaffold | none | CP0: Mon 14 Dec | in progress |
+| 0 | Orientation, plan, docs, scaffold | none | CP0: Sun 13 Dec (done) | complete |
 | 1 | Pure verification engine: models, seven gates, scoring, decision, routing; 100% branch coverage | CU-3 | CP1: Wed 16 Dec | planned |
 | 2 | Package format and hash, prompts, settings, adapters, retry loop, orchestrator, injection layers, gateway probe | CU-3 | CP2: Fri 18 Dec | planned |
 | 3 | SQLAlchemy models and migrations, state machines, idempotency, worker, audit chain, budget cap, spot checks | Data and reliability | CP3: Tue 22 Dec | planned |
