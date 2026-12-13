@@ -5,7 +5,7 @@ Dual Lens scores each hackathon submission with **two independent LLM evaluators
 - A result is auto-finalized only when both outputs are valid, nothing is flagged, no single criterion differs too much, and the two totals are within **5.00 marks** of each other.
 - Every other case goes to a human judge.
 
-**Status:** Phase 1 complete (verification engine). See [`docs/PLAN.md`](docs/PLAN.md).
+**Status:** Phase 2 complete (evaluators, prompts and gateway). See [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Prerequisites (Windows)
 
