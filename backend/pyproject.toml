@@ -3,7 +3,9 @@ name = "dual-lens-backend"
 version = "0.1.0"
 description = "Dual Lens backend: verification engine, evaluators, API and worker"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "pydantic>=2.14.4",
+]
 
 [dependency-groups]
 dev = [
@@ -25,7 +27,7 @@ link-mode = "copy"
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["app", "tests"]
+src = ["."]
 
 [tool.ruff.lint]
 select = [
@@ -54,6 +56,10 @@ select = [
 "tests/**" = [
     "S101",     # assert is how pytest checks
     "PLR2004",  # literal scores and thresholds are the point of the tests
+    "PLR0913",  # test builders take many keyword-only options
+]
+"scripts/**" = [
+    "T201",     # command-line scripts print their report
 ]
 
 [tool.ruff.format]
@@ -64,8 +70,16 @@ quote-style = "double"
 python_version = "3.12"
 strict = true
 files = ["app", "tests"]
+mypy_path = "."
+explicit_package_bases = true
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
 
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]

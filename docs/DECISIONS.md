@@ -63,3 +63,14 @@ Sources: SRS, BRD, implementation guide ("Guide"), architecture options ("Option
 | DEC-40 | mypy scope | `mypy --strict` covers the whole `backend/app` package, not only `verification/` and `evaluation/`. The only exception is `ignore_missing_imports` for each untyped third-party library. | Stricter than the build prompt asks. Cheaper to keep from day one than to add later. |
 | DEC-41 | Frontend test setup | Follows the installed Next.js 16.5 Vitest guide, but uses Vite 8's built-in `resolve.tsconfigPaths` instead of the `vite-tsconfig-paths` plugin. The generated `frontend/README.md` is removed, and no `AGENTS.md` is generated (`--no-agents-md`); `CLAUDE.md` carries the "read `node_modules/next/dist/docs/` first" rule. | One less dependency; the plugin pulls in the deprecated `tsconfck`. Documentation lives under `docs/` only. |
 | DEC-42 | Line endings | `.gitattributes` stores text as LF (CRLF only for `.ps1`) and marks PDF, DOCX and PPTX as binary. | Package hashes and recorded fixtures must be byte-identical on Windows and Linux CI. |
+
+## D. Phase 1 decisions (approved with the Phase 1 plan, 13 Dec 2026)
+
+| ID | Topic | Decision | Why |
+|---|---|---|---|
+| DEC-43 | Evidence resolution | **Every** evidence reference must resolve to an evidence unit in the package. The literal FR-09 wording asks only for "at least one". | The SRS risk table says "every evidence reference must resolve". Any unresolved reference is invented evidence, so the stricter rule is the safe direction. |
+| DEC-44 | D and gaps for INVALID pairs | D and the criterion gaps are computed only when both outputs are VALID. Otherwise they are "not used". | SRS §5.2. An INVALID total cannot be trusted (TC-18). |
+| DEC-45 | Duplicate keys and extra fields | Duplicate JSON keys and unknown extra fields make an output INVALID (`SCHEMA_INVALID`). | Letting the last duplicate key win would be a silent correction. The Phase 2 strict schema forbids extra properties anyway. |
+| DEC-46 | NaN and Infinity | Parsed into `Decimal`, so that gate 4 reports `SCORE_NOT_FINITE`. A non-finite or uncomputable total fails gate 7 as `TOTAL_MISMATCH`. | Gives a precise code for the SRS phrase "finite and within 0 to the maximum". |
+| DEC-47 | Model injection flag on an INVALID output | It counts whenever the output parsed. | Every flag reaches the audit trail and the judge. |
+| DEC-48 | Exact decimal context | All score arithmetic (sums, D, gaps, the rubric total) runs in a decimal context with 400 digits of precision that **traps** Inexact, Overflow and InvalidOperation instead of rounding. A trapped signal in gate 7 fails the output (`TOTAL_MISMATCH`). Only `final_score` rounds, once, half-up. Score precision is otherwise unlimited (Phase 1 question 1). | Python's default decimal context silently rounds to 28 significant digits. That could turn a D just above 5.00 into exactly 5.00. Trapping makes any precision loss fail closed. |
