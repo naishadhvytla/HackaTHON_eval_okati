@@ -28,16 +28,12 @@ from tests.support.builders import (
     EVIDENCE_IDS,
     criterion_entry,
     output_dict,
-    raw_output,
     sample_rubric,
     to_json,
 )
+from tests.support.builders import completed as done
 
 RUBRIC = sample_rubric()
-
-
-def done(scores: Mapping[str, str], rubric: Rubric = RUBRIC, **overrides: Any) -> Completed:
-    return Completed(validate_output(raw_output(scores, **overrides), rubric, EVIDENCE_IDS))
 
 
 def invalid(scores: Mapping[str, str] = A82, **overrides: Any) -> Completed:

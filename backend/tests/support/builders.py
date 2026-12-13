@@ -9,7 +9,9 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
+from app.verification.gates import validate_output
 from app.verification.models import Band, Criterion, Rubric
+from app.verification.outcomes import Completed
 
 RUBRIC_ID = "CAA-HACK-GEN"
 RUBRIC_VERSION = "CAA-HACK-GEN@1.0"
@@ -130,3 +132,12 @@ def to_json(value: object) -> str:
 
 def raw_output(scores: Mapping[str, str | Decimal], **overrides: Any) -> str:
     return to_json(output_dict(scores, **overrides))
+
+
+def completed(
+    scores: Mapping[str, str | Decimal], rubric: Rubric | None = None, **overrides: Any
+) -> Completed:
+    """An evaluator outcome whose raw output has been validated against ``rubric``."""
+    return Completed(
+        validate_output(raw_output(scores, **overrides), rubric or sample_rubric(), EVIDENCE_IDS)
+    )
