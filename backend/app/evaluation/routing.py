@@ -9,6 +9,8 @@
 
 Every input can only add reasons. The route is AUTO_FINALIZE only if verification decided
 AUTO_FINALIZED and nothing was added, so no input can turn MANUAL_REVIEW into AUTO_FINALIZE.
+AUTO_FINALIZATION_DISABLED is recorded only when the switch is the sole blocker, so it always
+means: this job would otherwise have been auto-finalized.
 """
 
 from dataclasses import dataclass
