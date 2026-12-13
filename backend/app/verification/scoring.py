@@ -49,9 +49,12 @@ class Comparison:
 
 
 def check_gap_limit(gap_limit: Decimal) -> None:
-    """The criterion-gap limit is a share of the criterion maximum: ``0 < limit <= 1``."""
-    if not (gap_limit.is_finite() and Decimal(0) < gap_limit <= Decimal(1)):
-        msg = f"criterion gap limit must be greater than 0 and at most 1, got {gap_limit}"
+    """The criterion-gap limit is a share of the criterion maximum: ``0 < limit < 1``.
+
+    A limit of 1 would switch the rule off, since no gap can exceed the maximum (DEC-49).
+    """
+    if not (gap_limit.is_finite() and Decimal(0) < gap_limit < Decimal(1)):
+        msg = f"criterion gap limit must be greater than 0 and less than 1, got {gap_limit}"
         raise ValueError(msg)
 
 

@@ -103,15 +103,16 @@ def test_gap_limit_is_applied_exactly() -> None:
     assert [g.criterion_id for g in comparison.gaps_above_limit] == ["C6"]
 
 
-@pytest.mark.parametrize("bad", ["0", "-0.1", "1.01", "NaN", "Infinity"])
-def test_gap_limit_must_be_within_0_and_1(bad: str) -> None:
+@pytest.mark.parametrize("bad", ["0", "-0.1", "1", "1.01", "NaN", "Infinity"])
+def test_gap_limit_must_be_above_0_and_below_1(bad: str) -> None:
+    # A limit of 1 would switch the rule off: no gap can exceed the criterion maximum (DEC-49).
     with pytest.raises(ValueError, match="gap limit"):
         check_gap_limit(Decimal(bad))
     with pytest.raises(ValueError, match="gap limit"):
         compare(_output(A82), _output(B85), RUBRIC, gap_limit=Decimal(bad))
 
 
-@pytest.mark.parametrize("good", ["1", "0.40", "0.0001"])
+@pytest.mark.parametrize("good", ["0.99", "0.40", "0.0001"])
 def test_gap_limit_accepts_values_in_range(good: str) -> None:
     check_gap_limit(Decimal(good))
 

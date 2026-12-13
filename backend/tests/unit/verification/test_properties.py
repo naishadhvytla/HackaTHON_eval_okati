@@ -60,7 +60,7 @@ def cases(draw: st.DrawFn) -> tuple[Rubric, Scores, Scores]:
     return rubric, a, b
 
 
-gap_limits = st.decimals(min_value=Decimal("0.01"), max_value=1, places=2)
+gap_limits = st.decimals(min_value=Decimal("0.01"), max_value=Decimal("0.99"), places=2)
 
 
 def outcome(rubric: Rubric, scores: Scores, *, injection: bool = False) -> Completed:

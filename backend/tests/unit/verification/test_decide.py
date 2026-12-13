@@ -1,6 +1,7 @@
 """FR-11 decision: AUTO_FINALIZED only when everything holds (SRS §5.2, TC-13 to TC-20)."""
 
 from collections.abc import Mapping
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
@@ -208,6 +209,47 @@ def test_invalid_gap_limit_is_rejected_whatever_the_outcomes() -> None:
         run(Missing(), Missing(), gap_limit=Decimal(0))
 
 
+def test_gap_limit_of_1_would_disable_the_rule_and_is_rejected() -> None:
+    with pytest.raises(ValueError, match="gap limit"):
+        run(done(A82), done(B85), gap_limit=Decimal(1))
+
+
+def test_result_records_the_gap_limit_used() -> None:
+    assert run(done(A82), done(B85)).gap_limit == Decimal("0.40")
+    assert run(done(A82), done(B85), gap_limit=Decimal("0.25")).gap_limit == Decimal("0.25")
+
+
+_LONG = "0" * 398
+
+
+@pytest.mark.parametrize(
+    ("a_scores", "b_scores"),
+    [
+        # |SA - SB| and the C1 gap would need 401 digits.
+        (
+            {"C1": "15", "C2": "20", "C3": "25", "C4": "20", "C5": "10", "C6": "9"},
+            {"C1": "1." + _LONG + "1", "C2": "0", "C3": "0", "C4": "0", "C5": "0", "C6": "0"},
+        ),
+        # D is 0, but SA + SB for the final score would need 401 digits.
+        (
+            {**A82, "C6": "9." + "1" * 398},
+            {**A82, "C6": "9." + "1" * 398},
+        ),
+    ],
+)
+def test_arithmetic_that_cannot_be_exact_goes_to_review_not_a_crash(
+    a_scores: Mapping[str, str], b_scores: Mapping[str, str]
+) -> None:
+    a, b = done(a_scores), done(b_scores)
+    assert a.validation.is_valid
+    assert b.validation.is_valid
+    result = run(a, b)
+    assert result.decision is Decision.MANUAL_REVIEW
+    assert codes(result) == ["ARITHMETIC_NOT_EXACT"]
+    assert result.comparison is None
+    assert result.final_score is None
+
+
 def test_d_threshold_is_the_constant_5_00() -> None:
     assert Decimal("5.00") == D_THRESHOLD
 
@@ -292,6 +334,7 @@ def _result(**overrides: Any) -> VerificationResult:
         "method": None,
         "prescan_flags": (),
         "insufficient_evidence": (),
+        "gap_limit": Decimal("0.40"),
     }
     fields.update(overrides)
     return VerificationResult(**fields)
@@ -310,6 +353,38 @@ def test_manual_review_without_reasons_is_impossible() -> None:
 def test_auto_finalized_without_a_final_score_is_impossible() -> None:
     with pytest.raises(ValueError, match="final score"):
         _result(decision=Decision.AUTO_FINALIZED, reasons=())
+
+
+def _auto() -> VerificationResult:
+    result = run(done(A82), done(B85))
+    assert result.decision is Decision.AUTO_FINALIZED
+    return result
+
+
+def test_auto_result_must_agree_with_its_own_d() -> None:
+    result = _auto()
+    assert result.comparison is not None
+    with pytest.raises(ValueError, match="D above"):
+        replace(result, comparison=replace(result.comparison, d=Decimal("99")))
+
+
+def test_auto_result_must_have_no_gap_above_the_limit() -> None:
+    result = _auto()
+    assert result.comparison is not None
+    first = result.comparison.gaps[0]
+    gaps = (replace(first, gap=first.limit + 1), *result.comparison.gaps[1:])
+    with pytest.raises(ValueError, match="gap above"):
+        replace(result, comparison=replace(result.comparison, gaps=gaps))
+
+
+def test_auto_result_score_must_be_the_rounded_mean() -> None:
+    with pytest.raises(ValueError, match="rounded mean"):
+        replace(_auto(), final_score=Decimal("90.0"))
+
+
+def test_auto_result_method_must_be_mean_of_two() -> None:
+    with pytest.raises(ValueError, match="MEAN_OF_TWO"):
+        replace(_auto(), method="MEDIAN")
 
 
 def test_manual_review_with_a_final_score_is_impossible() -> None:
