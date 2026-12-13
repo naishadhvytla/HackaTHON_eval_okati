@@ -159,3 +159,11 @@ def test_strict_schema_types_match_the_output_models() -> None:
         "justification": "string",
         "feedback": "string",
     }
+
+
+def test_format_characters_away_from_brackets_are_kept() -> None:
+    # A zero-width joiner inside Devanagari text is meaningful and must reach the evaluator.
+    text = "".join(chr(c) for c in (0x0915, 0x094D, 0x200D, 0x0937))
+    unit = sample_units()[0].model_copy(update={"text": text})
+    user = _user(build_messages(sample_package(units=(unit, *sample_units()[1:])), new_boundary()))
+    assert text in user
