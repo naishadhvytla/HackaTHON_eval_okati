@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.verification.parsing import parse_evaluator_output
+from app.verification.parsing import ParseResult, parse_evaluator_output
 from tests.support.builders import A82, output_dict, raw_output, to_json
 
 
@@ -83,6 +83,15 @@ def test_top_level_array_is_rejected() -> None:
     assert result.errors == ("<root>:model_type",)
 
 
+@pytest.mark.parametrize("number", ["1e99999999999999999999", "1e-99999999999999999999"])
+def test_number_beyond_decimal_limits_is_schema_invalid_not_a_crash(number: str) -> None:
+    # Decimal() itself refuses exponents this large; that must become INVALID, never an exception.
+    raw = raw_output(A82).replace('"score": 12,', f'"score": {number},', 1)
+    result = parse_evaluator_output(raw)
+    assert not result.ok
+    assert result.errors == ("invalid_json:number_out_of_range",)
+
+
 @pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
 def test_nan_and_infinity_tokens_parse_so_gate_4_can_report_them(token: str) -> None:
     raw = raw_output(A82).replace('"score": 12,', f'"score": {token},', 1)
@@ -98,6 +107,25 @@ def test_assessment_criterion_id_must_be_a_short_token(bad_id: str) -> None:
     data["criteria"][0]["criterion_id"] = bad_id
     result = parse_evaluator_output(to_json(data))
     assert result.errors == ("criteria.0.criterion_id:string_pattern_mismatch",)
+
+
+@pytest.mark.parametrize("bad_key", ["evil\nkey", "x" * 41, "spaced key", "ключ"])
+def test_untrusted_json_keys_are_never_echoed(bad_key: str) -> None:
+    # Keys are model text: newlines, huge or odd keys must not reach the audit record.
+    data = output_dict(A82)
+    data[bad_key] = Decimal(1)
+    assert parse_evaluator_output(to_json(data)).errors == ("<key>:extra_forbidden",)
+    duplicated = to_json(output_dict(A82)).replace("{", "{" + f"{to_json(bad_key)}: 1, " * 2, 1)
+    assert parse_evaluator_output(duplicated).errors == ("duplicate_key:<key>",)
+
+
+def test_parse_result_holds_either_an_output_or_errors() -> None:
+    output = parse_evaluator_output(raw_output(A82)).output
+    assert output is not None
+    with pytest.raises(ValueError, match="exactly one"):
+        ParseResult(None, ())
+    with pytest.raises(ValueError, match="exactly one"):
+        ParseResult(output, ("x:y",))
 
 
 def test_errors_never_echo_the_input() -> None:

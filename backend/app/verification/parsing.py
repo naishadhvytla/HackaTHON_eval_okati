@@ -1,24 +1,41 @@
 """Gate 1: strict parsing of raw evaluator text into an ``EvaluatorOutput`` (FR-09).
 
-The raw text is never changed. Numbers are read straight to ``Decimal`` from the text: Pydantic's
-JSON mode is avoided because it routes decimals through float. Duplicate keys are rejected
-rather than letting the last one win, which would be a silent correction (DEC-45).
+The raw text is never changed.
+
+- Numbers are read straight from the text into ``Decimal``. Pydantic's JSON mode is avoided
+  because it routes decimals through float.
+- Duplicate keys are rejected rather than letting the last one win, which would be a silent
+  correction (DEC-45).
+- Error text holds only locations and error types. Input values are never echoed, and a JSON key
+  the model chose is shown only if it is a short plain token, so model text cannot reach the
+  audit record through an error message.
 """
 
 import json
+import re
 from dataclasses import dataclass
-from decimal import Decimal
-from typing import Any
+from decimal import Decimal, DecimalException
+from typing import Any, Final
 
 from pydantic import ValidationError
 
 from app.verification.models import EvaluatorOutput
 
+_SAFE_KEY: Final = re.compile(r"[A-Za-z0-9_]{1,40}")
+_UNSAFE_KEY: Final = "<key>"
+
 
 @dataclass(frozen=True, slots=True)
 class ParseResult:
+    """Either a parsed output (no errors) or no output with at least one error."""
+
     output: EvaluatorOutput | None
     errors: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if (self.output is None) == (not self.errors):
+            msg = "a parse result holds exactly one of an output or errors"
+            raise ValueError(msg)
 
     @property
     def ok(self) -> bool:
@@ -40,12 +57,18 @@ def _object_without_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return obj
 
 
+def _safe_part(part: int | str) -> str:
+    if isinstance(part, int):
+        return str(part)
+    return part if _SAFE_KEY.fullmatch(part) else _UNSAFE_KEY
+
+
 def _location(loc: tuple[int | str, ...]) -> str:
-    return ".".join(str(part) for part in loc) if loc else "<root>"
+    return ".".join(_safe_part(part) for part in loc) if loc else "<root>"
 
 
 def parse_evaluator_output(raw: str) -> ParseResult:
-    """Parse and validate raw text. Errors give locations and types, never input values."""
+    """Parse and validate raw text. It never raises for any input string."""
     try:
         data = json.loads(
             raw,
@@ -55,11 +78,14 @@ def parse_evaluator_output(raw: str) -> ParseResult:
             object_pairs_hook=_object_without_duplicates,
         )
     except _DuplicateKeyError as exc:
-        return ParseResult(None, (f"duplicate_key:{exc.key}",))
+        return ParseResult(None, (f"duplicate_key:{_safe_part(exc.key)}",))
     except json.JSONDecodeError as exc:
         return ParseResult(None, (f"invalid_json:line {exc.lineno} column {exc.colno}",))
     except RecursionError:
         return ParseResult(None, ("invalid_json:too_deeply_nested",))
+    except DecimalException:
+        # Decimal() refuses some numbers outright, such as exponents beyond its limits.
+        return ParseResult(None, ("invalid_json:number_out_of_range",))
     try:
         output = EvaluatorOutput.model_validate(data)
     except ValidationError as exc:
