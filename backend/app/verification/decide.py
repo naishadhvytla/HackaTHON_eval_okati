@@ -99,11 +99,11 @@ def _outcome_issue(slot: str, outcome: EvaluatorOutcome) -> Reason | None:
 
 
 def _usable_output(outcome: EvaluatorOutcome, rubric: Rubric) -> EvaluatorOutput | None:
-    """The output, only if it is VALID and was validated against this rubric version."""
+    """The output, only if it is VALID and was validated against exactly this rubric."""
     if not isinstance(outcome, Completed):
         return None
     validation = outcome.validation
-    if not validation.is_valid or validation.rubric_version != rubric.version:
+    if not validation.is_valid or validation.rubric != rubric:
         return None
     return validation.output
 
@@ -122,7 +122,8 @@ def decide(
     reasons = [issue for slot, o in outcomes if (issue := _outcome_issue(slot, o)) is not None]
 
     completed = [(slot, o.validation) for slot, o in outcomes if isinstance(o, Completed)]
-    if any(v.rubric_version != rubric.version for _, v in completed):
+    # Compare whole rubrics, not version strings: same version with other content is inconsistent.
+    if any(v.rubric != rubric for _, v in completed):
         reasons.append(Reason(ReasonCode.DATA_INCONSISTENT))
 
     if prescan_flags:

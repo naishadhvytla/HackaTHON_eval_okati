@@ -43,6 +43,17 @@ def test_exact_helpers_raise_on_invalid_operations() -> None:
         exact_sum([Decimal("Infinity"), Decimal("-Infinity")])
 
 
+@pytest.mark.parametrize("bad", ["NaN", "Infinity", "-Infinity"])
+def test_exact_helpers_reject_non_finite_inputs(bad: str) -> None:
+    # Quiet NaN and Infinity would otherwise propagate silently instead of raising.
+    with pytest.raises(decimal.InvalidOperation):
+        exact_sum([Decimal(1), Decimal(bad)])
+    with pytest.raises(decimal.InvalidOperation):
+        exact_abs_diff(Decimal(bad), Decimal(1))
+    with pytest.raises(decimal.InvalidOperation):
+        exact_mul(Decimal(1), Decimal(bad))
+
+
 def test_exact_context_leaves_the_caller_context_untouched() -> None:
     before = decimal.getcontext().prec
     exact_sum([Decimal(1)])

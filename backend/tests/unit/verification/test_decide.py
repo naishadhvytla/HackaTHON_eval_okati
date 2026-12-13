@@ -238,6 +238,32 @@ def test_validation_against_another_rubric_version_is_data_inconsistent() -> Non
     assert result.comparison is None
 
 
+def test_same_version_with_different_content_is_data_inconsistent() -> None:
+    renamed = (
+        RUBRIC.criteria[0].model_copy(update={"name": "Problem framing"}),
+        *RUBRIC.criteria[1:],
+    )
+    other = Rubric(rubric_id=RUBRIC.rubric_id, version=RUBRIC.version, criteria=renamed)
+    a = done(A82, rubric=other)
+    assert a.validation.is_valid
+    assert codes(run(a, done(B85))) == ["DATA_INCONSISTENT"]
+
+
+def test_rubric_with_other_criterion_ids_is_data_inconsistent_not_a_crash() -> None:
+    other = Rubric(
+        rubric_id=RUBRIC.rubric_id,
+        version=RUBRIC.version,
+        criteria=tuple(
+            c.model_copy(update={"criterion_id": c.criterion_id.replace("C", "D")})
+            for c in RUBRIC.criteria
+        ),
+    )
+    a = done({k.replace("C", "D"): v for k, v in A82.items()}, rubric=other)
+    b = done({k.replace("C", "D"): v for k, v in B85.items()}, rubric=other)
+    assert a.validation.is_valid
+    assert codes(run(a, b)) == ["DATA_INCONSISTENT"]
+
+
 def test_insufficient_evidence_criteria_are_listed_for_the_judge() -> None:
     data = output_dict(A82)
     data["criteria"][2] = criterion_entry(

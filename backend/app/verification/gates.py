@@ -1,11 +1,10 @@
 """The seven validation gates and ``validate_output`` (FR-09).
 
-Every gate runs and reports; there is no short-circuit. If gate 1 (schema) fails, gates 2 to 7
+Every gate runs and reports; nothing short-circuits. If gate 1 (schema) fails, gates 2 to 7
 cannot run and are recorded as NOT_EVALUATED. An output that fails any gate is INVALID. The raw
-text is kept unchanged and nothing is ever corrected.
+text is kept unchanged, and nothing is ever corrected.
 """
 
-import unicodedata
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -31,6 +30,8 @@ GATE_NAMES: Final = (
     "total",
 )
 _GATE_NUMBERS: Final = tuple(range(1, len(GATE_NAMES) + 1))
+# Letters by Unicode category that render as nothing (Hangul fillers). They do not count as text.
+_INVISIBLE_LETTERS: Final = frozenset(map(chr, (0x115F, 0x1160, 0x3164, 0xFFA0)))
 
 
 class ValidationStatus(StrEnum):
@@ -40,11 +41,21 @@ class ValidationStatus(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class GateResult:
+    """One gate's outcome. A gate has reasons if and only if it FAILED."""
+
     gate: int
     name: str
     status: GateStatus
     reasons: tuple[Reason, ...]
     details: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.gate not in _GATE_NUMBERS or self.name != GATE_NAMES[self.gate - 1]:
+            msg = f"gate number and name do not match: {self.gate} {self.name!r}"
+            raise ValueError(msg)
+        if (self.status is GateStatus.FAILED) != bool(self.reasons):
+            msg = "a gate has reasons if and only if it FAILED"
+            raise ValueError(msg)
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +63,7 @@ class OutputValidation:
     """One evaluator output checked against all seven gates. VALID only if every gate passed."""
 
     raw: str
-    rubric_version: str
+    rubric: Rubric
     output: EvaluatorOutput | None
     gates: tuple[GateResult, ...]
 
@@ -60,9 +71,21 @@ class OutputValidation:
         if tuple(g.gate for g in self.gates) != _GATE_NUMBERS:
             msg = "an output validation must hold the results of gates 1 to 7, in order"
             raise ValueError(msg)
-        if self.output is None and self.gates[0].status is GateStatus.PASSED:
-            msg = "the schema gate cannot pass without a parsed output"
+        schema = self.gates[0].status
+        if schema is GateStatus.NOT_EVALUATED:
+            msg = "the schema gate always runs"
             raise ValueError(msg)
+        if (schema is GateStatus.PASSED) != (self.output is not None):
+            msg = "an output exists if and only if the schema gate passed"
+            raise ValueError(msg)
+        skipped = schema is GateStatus.FAILED
+        if any((g.status is GateStatus.NOT_EVALUATED) != skipped for g in self.gates[1:]):
+            msg = "gates 2 to 7 are NOT_EVALUATED if and only if the schema gate failed"
+            raise ValueError(msg)
+
+    @property
+    def rubric_version(self) -> str:
+        return self.rubric.version
 
     @property
     def status(self) -> ValidationStatus:
@@ -79,10 +102,14 @@ class OutputValidation:
 
 
 def has_text(value: str | None) -> bool:
-    """True if ``value`` holds a character other than whitespace or a format character (Cf)."""
+    """True if ``value`` contains at least one visible letter or digit, in any script.
+
+    Whitespace, punctuation alone, format characters, combining marks and fillers do not count
+    (DEC-50).
+    """
     if value is None:
         return False
-    return any(not ch.isspace() and unicodedata.category(ch) != "Cf" for ch in value)
+    return any(ch.isalnum() and ch not in _INVISIBLE_LETTERS for ch in value)
 
 
 def _gate(number: int, reasons: Iterable[Reason]) -> GateResult:
@@ -125,14 +152,19 @@ def check_score_range(output: EvaluatorOutput, rubric: Rubric) -> GateResult:
 
 
 def check_evidence(output: EvaluatorOutput, evidence_ids: frozenset[str]) -> GateResult:
-    """Gate 5: 1 to 3 references, or the insufficient_evidence flag with a reason (and at most 3).
+    """Gate 5: 1 to 3 distinct references, or the insufficient_evidence flag with a reason.
 
-    Every reference must resolve to an evidence unit in the package (DEC-43).
+    With the flag, at most 3 references are allowed. Every reference must resolve to an
+    evidence unit in the package (DEC-43). A repeated reference is not counted as more
+    evidence: it makes the output INVALID (DEC-51).
     """
     reasons: list[Reason] = []
     for assessment in output.criteria:
         cid = assessment.criterion_id
-        count = len(assessment.evidence_refs)
+        refs = assessment.evidence_refs
+        count = len(refs)
+        if len(set(refs)) != count:
+            reasons.append(Reason(ReasonCode.EVIDENCE_COUNT, cid))
         if assessment.insufficient_evidence:
             if not has_text(assessment.insufficient_evidence_reason):
                 reasons.append(Reason(ReasonCode.INSUFFICIENT_EVIDENCE_NO_REASON, cid))
@@ -140,13 +172,13 @@ def check_evidence(output: EvaluatorOutput, evidence_ids: frozenset[str]) -> Gat
                 reasons.append(Reason(ReasonCode.EVIDENCE_COUNT, cid))
         elif not MIN_EVIDENCE_REFS <= count <= MAX_EVIDENCE_REFS:
             reasons.append(Reason(ReasonCode.EVIDENCE_COUNT, cid))
-        if any(ref not in evidence_ids for ref in assessment.evidence_refs):
+        if any(ref not in evidence_ids for ref in refs):
             reasons.append(Reason(ReasonCode.EVIDENCE_UNRESOLVED, cid))
     return _gate(5, reasons)
 
 
 def check_justification(output: EvaluatorOutput) -> GateResult:
-    """Gate 6: every criterion has a justification that is not blank."""
+    """Gate 6: every criterion has a justification with real text in it."""
     reasons = [
         Reason(ReasonCode.NO_JUSTIFICATION, a.criterion_id)
         for a in output.criteria
@@ -160,15 +192,12 @@ def check_total(output: EvaluatorOutput) -> GateResult:
 
     A total that is not finite, or that cannot be computed exactly, fails (DEC-46, DEC-48).
     """
-    scores = [a.score for a in output.criteria]
-    mismatch = [Reason(ReasonCode.TOTAL_MISMATCH)]
-    if not all(value.is_finite() for value in [*scores, output.reported_total]):
-        return _gate(7, mismatch)
     try:
-        difference = exact_abs_diff(output.reported_total, exact_sum(scores))
+        recomputed = exact_sum(a.score for a in output.criteria)
+        difference = exact_abs_diff(output.reported_total, recomputed)
     except DecimalException:
-        return _gate(7, mismatch)
-    return _gate(7, mismatch if difference > TOTAL_TOLERANCE else [])
+        return _gate(7, [Reason(ReasonCode.TOTAL_MISMATCH)])
+    return _gate(7, [Reason(ReasonCode.TOTAL_MISMATCH)] if difference > TOTAL_TOLERANCE else [])
 
 
 def validate_output(raw: str, rubric: Rubric, evidence_ids: frozenset[str]) -> OutputValidation:
@@ -186,7 +215,7 @@ def validate_output(raw: str, rubric: Rubric, evidence_ids: frozenset[str]) -> O
             GateResult(gate=n, name=GATE_NAMES[n - 1], status=GateStatus.NOT_EVALUATED, reasons=())
             for n in _GATE_NUMBERS[1:]
         )
-        return OutputValidation(raw, rubric.version, None, (schema, *not_run))
+        return OutputValidation(raw, rubric, None, (schema, *not_run))
     output = parsed.output
     gates = (
         _gate(1, []),
@@ -197,4 +226,4 @@ def validate_output(raw: str, rubric: Rubric, evidence_ids: frozenset[str]) -> O
         check_justification(output),
         check_total(output),
     )
-    return OutputValidation(raw, rubric.version, output, gates)
+    return OutputValidation(raw, rubric, output, gates)
