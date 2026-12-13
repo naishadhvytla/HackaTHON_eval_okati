@@ -103,6 +103,21 @@ def test_escalations_follow_verification_reasons() -> None:
     assert codes(decision) == ["D_ABOVE_THRESHOLD", str(QUOTE_FLAG)]
 
 
+@pytest.mark.parametrize(
+    "flag", ["submission_supported", "budget_blocked", "auto_finalization_enabled"]
+)
+@pytest.mark.parametrize("value", ["false", "True", None, 0, 1])
+def test_routing_flags_must_be_real_booleans(flag: str, value: object) -> None:
+    # An unparsed config string such as "false" is truthy and would turn the switch on.
+    with pytest.raises(TypeError, match="must be a bool"):
+        routed(verified(A82, B85), **{flag: value})
+
+
+def test_manual_review_route_without_reasons_is_impossible() -> None:
+    with pytest.raises(ValueError, match="at least one reason"):
+        RoutingDecision(route=Route.MANUAL_REVIEW, reasons=(), final_score=None, method=None)
+
+
 def test_auto_finalize_route_without_score_is_impossible() -> None:
     with pytest.raises(ValueError, match="final score"):
         RoutingDecision(route=Route.AUTO_FINALIZE, reasons=(), final_score=None, method=None)

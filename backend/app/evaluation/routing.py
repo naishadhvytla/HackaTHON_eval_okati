@@ -35,14 +35,24 @@ class RoutingDecision:
 
     def __post_init__(self) -> None:
         auto = self.route is Route.AUTO_FINALIZE
-        if auto and self.reasons:
-            msg = "an AUTO_FINALIZE route has no reasons"
+        if auto == bool(self.reasons):
+            msg = (
+                "an AUTO_FINALIZE route has no reasons; "
+                "a MANUAL_REVIEW route has at least one reason"
+            )
             raise ValueError(msg)
         has_score = self.final_score is not None and self.method is not None
         no_score = self.final_score is None and self.method is None
         if (auto and not has_score) or (not auto and not no_score):
             msg = "a final score and method exist only on an AUTO_FINALIZE route"
             raise ValueError(msg)
+
+
+def _require_bool(name: str, value: object) -> None:
+    """Refuse anything but a real bool: a config string such as "false" is truthy."""
+    if not isinstance(value, bool):
+        msg = f"{name} must be a bool, got {type(value).__name__}"
+        raise TypeError(msg)
 
 
 def _base_reasons(
@@ -74,6 +84,9 @@ def route(
     escalations: tuple[Reason, ...] = (),
 ) -> RoutingDecision:
     """Return AUTO_FINALIZE with the final score, or MANUAL_REVIEW with every reason."""
+    _require_bool("submission_supported", submission_supported)
+    _require_bool("budget_blocked", budget_blocked)
+    _require_bool("auto_finalization_enabled", auto_finalization_enabled)
     reasons = _base_reasons(
         verification, submission_supported=submission_supported, budget_blocked=budget_blocked
     )

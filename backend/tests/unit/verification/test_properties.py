@@ -159,6 +159,8 @@ def test_any_injection_flag_never_auto_finalizes(
         prescan_flags=("phrase",) if source == "prescan" else (),
     )
     assert result.decision is Decision.MANUAL_REVIEW
+    expected = {"prescan": "INJECTION_PRESCAN", "a": "INJECTION_FLAG_A", "b": "INJECTION_FLAG_B"}
+    assert expected[source] in [str(r) for r in result.reasons]
 
 
 verifications = st.one_of(
@@ -193,6 +195,23 @@ def test_routing_is_auto_only_when_everything_allows_it(
         assert decision.final_score == verification.final_score
     else:
         assert decision.final_score is None
+
+
+@given(
+    verifications,
+    st.sampled_from(["unsupported", "budget_blocked", "auto_disabled"]),
+)
+def test_restricting_any_routing_input_always_gives_review(
+    verification: VerificationResult | None, restriction: str
+) -> None:
+    decision = route(
+        verification,
+        submission_supported=restriction != "unsupported",
+        budget_blocked=restriction == "budget_blocked",
+        auto_finalization_enabled=restriction != "auto_disabled",
+    )
+    assert decision.route is Route.MANUAL_REVIEW
+    assert decision.final_score is None
 
 
 @given(verifications, st.booleans(), st.booleans(), st.booleans())
