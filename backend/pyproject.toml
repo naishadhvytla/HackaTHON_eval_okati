@@ -66,6 +66,7 @@ select = [
 ]
 "tests/integration/**" = [
     "E501",     # long SQL statements in fixture setup
+    "S608",     # SQL built from constants in the tests, never from input
 ]
 "alembic/versions/**" = [
     "E501",     # generated table definitions keep long column lines

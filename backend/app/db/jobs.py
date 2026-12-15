@@ -12,7 +12,7 @@ recoveries run out (RECOVERY_EXHAUSTED).
 import uuid
 from datetime import datetime, timedelta
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -20,6 +20,9 @@ from app.db.models import evaluation_jobs
 from app.domain.states import JobState
 
 jobs = evaluation_jobs.c
+# Sent as a literal, not a bind parameter: with a parameter, a cached plan cannot use the
+# partial index on PENDING jobs.
+_PENDING = literal(JobState.PENDING.value, literal_execute=True)
 
 
 async def create_job(
@@ -51,7 +54,7 @@ async def claim_next_job(
     """Lease the oldest claimable PENDING job to ``worker_id``, or return None if there is none."""
     candidate = await connection.execute(
         select(jobs.id, jobs.locked_until)
-        .where(jobs.state == JobState.PENDING.value)
+        .where(jobs.state == _PENDING)
         .where(or_(jobs.locked_until.is_(None), jobs.locked_until < now))
         .order_by(jobs.created_at, jobs.id)
         .limit(1)

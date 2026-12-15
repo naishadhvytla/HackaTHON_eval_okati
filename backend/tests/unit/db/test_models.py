@@ -16,6 +16,10 @@ from sqlalchemy.schema import CreateTable
 
 from app.db.models import Base
 from app.domain.states import HackathonState, JobState, RubricState, SubmissionState
+from app.verification.decide import D_THRESHOLD
+from app.verification.gates import ValidationStatus
+from app.verification.outcomes import FailureKind
+from app.verification.scoring import FINAL_SCORE_METHOD
 
 TABLES = Base.metadata.tables
 EXPECTED = {
@@ -63,7 +67,10 @@ def test_every_srs_entity_and_extra_table_exists() -> None:
         ("manual_reviews", ("job_id",)),
         ("verification_results", ("job_id",)),
         ("audit_logs", ("row_hash",)),
-        ("evaluation_packages", ("package_hash",)),
+        ("evaluation_packages", ("submission_id", "package_hash")),
+        ("criterion_scores", ("evaluation_id", "criterion_id")),
+        ("evidence_references", ("criterion_score_id", "unit_id")),
+        ("audit_logs", ("previous_hash",)),
         ("teams", ("join_code",)),
     ],
 )
@@ -138,3 +145,25 @@ def test_ddl_compiles_for_postgresql() -> None:
     dialect = PGDialect()  # type: ignore[no-untyped-call]  # untyped in SQLAlchemy
     for table in Base.metadata.sorted_tables:
         assert "CREATE TABLE" in str(CreateTable(table).compile(dialect=dialect))
+
+
+def test_every_identifier_fits_in_postgres() -> None:
+    # Postgres silently cuts names at 63 bytes, which could make two constraints collide.
+    for table in TABLES.values():
+        names = [table.name, *(str(c.name) for c in table.constraints)]
+        names += [str(i.name) for i in table.indexes]
+        assert [n for n in names if len(n) > 63] == []
+
+
+def test_the_threshold_in_the_schema_is_the_one_in_the_engine() -> None:
+    assert f"d <= {D_THRESHOLD}" in _checks("verification_results")
+    assert f"'{FINAL_SCORE_METHOD}'" in _checks("verification_results")
+
+
+@pytest.mark.parametrize(
+    ("column", "enum"), [("validation_status", ValidationStatus), ("failure_kind", FailureKind)]
+)
+def test_evaluation_columns_only_accept_engine_values(column: str, enum: type[StrEnum]) -> None:
+    assert column in _checks("evaluations")
+    for member in enum:
+        assert f"'{member.value}'" in _checks("evaluations")

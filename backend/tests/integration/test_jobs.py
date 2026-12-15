@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db.jobs import claim_next_job, create_job
+from tests.support.database import seed_package
 
 pytestmark = pytest.mark.integration
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
@@ -16,55 +17,9 @@ LEASE = timedelta(minutes=5)
 
 
 async def _package(engine: AsyncEngine) -> tuple[uuid.UUID, uuid.UUID]:
-    """Insert the minimal rows a job needs; return (submission_id, package_id)."""
-    ids = {
-        name: uuid.uuid4()
-        for name in ("user", "hackathon", "team", "submission", "rubric", "package")
-    }
-    async with engine.begin() as c:
-        await c.execute(
-            text("INSERT INTO users (id, email) VALUES (:u, :e)"),
-            {"u": ids["user"], "e": f"{ids['user']}@test"},
-        )
-        await c.execute(
-            text(
-                "INSERT INTO hackathons (id, title, problem_statement, owner_id) VALUES (:h, 't', 'p', :u)"
-            ),
-            {"h": ids["hackathon"], "u": ids["user"]},
-        )
-        await c.execute(
-            text(
-                "INSERT INTO teams (id, hackathon_id, name, join_code, created_by) VALUES (:t, :h, :n, :j, :u)"
-            ),
-            {
-                "t": ids["team"],
-                "h": ids["hackathon"],
-                "n": str(ids["team"]),
-                "j": str(ids["team"]),
-                "u": ids["user"],
-            },
-        )
-        await c.execute(
-            text("INSERT INTO submissions (id, hackathon_id, team_id) VALUES (:s, :h, :t)"),
-            {"s": ids["submission"], "h": ids["hackathon"], "t": ids["team"]},
-        )
-        await c.execute(
-            text("INSERT INTO rubrics (id, hackathon_id, version) VALUES (:r, :h, 'v1')"),
-            {"r": ids["rubric"], "h": ids["hackathon"]},
-        )
-        await c.execute(
-            text(
-                "INSERT INTO evaluation_packages (id, submission_id, rubric_id, package_hash, prompt_version, package_json) "
-                "VALUES (:p, :s, :r, :hash, 'v', '{}')"
-            ),
-            {
-                "p": ids["package"],
-                "s": ids["submission"],
-                "r": ids["rubric"],
-                "hash": f"sha256:{ids['package']}",
-            },
-        )
-    return ids["submission"], ids["package"]
+    async with engine.begin() as connection:
+        seed = await seed_package(connection)
+    return seed.submission, seed.package
 
 
 async def test_tc08_triggering_the_same_job_twice_creates_one_job(engine: AsyncEngine) -> None:

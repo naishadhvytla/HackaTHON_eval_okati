@@ -8,19 +8,11 @@ import pytest
 from alembic.config import Config
 
 from alembic import command
-from app.db.models import Base
+from app.audit.chain import GENESIS_HASH
+from app.audit.store import AUDIT_LOCK_KEY
+from app.db.models import APPEND_ONLY, Base
 
 BACKEND = Path(__file__).resolve().parents[3]
-APPEND_ONLY = {
-    "audit_logs",
-    "evaluations",
-    "criterion_scores",
-    "evidence_references",
-    "verification_results",
-    "manual_reviews",
-    "corrections",
-    "evaluation_packages",
-}
 
 
 def _offline(monkeypatch: pytest.MonkeyPatch, direction: str) -> str:
@@ -58,9 +50,17 @@ def test_approved_rubrics_and_their_criteria_are_guarded(monkeypatch: pytest.Mon
     assert "OLD.state = 'APPROVED' AND NEW.state = 'SUPERSEDED'" in sql
 
 
+def test_the_audit_trigger_shares_the_applications_lock_and_genesis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sql = _offline(monkeypatch, "up")
+    assert f"pg_advisory_xact_lock({AUDIT_LOCK_KEY})" in sql
+    assert f"'{GENESIS_HASH}'" in sql
+
+
 def test_downgrade_removes_everything(monkeypatch: pytest.MonkeyPatch) -> None:
     sql = _offline(monkeypatch, "down")
     dropped = set(re.findall(r"DROP TABLE (\w+)", sql))
     assert set(Base.metadata.tables) <= dropped
-    for function in ("forbid_change", "guard_rubric", "guard_rubric_criteria"):
+    for function in ("forbid_change", "guard_rubric", "guard_rubric_criteria", "guard_audit_chain"):
         assert f"DROP FUNCTION IF EXISTS {function}()" in sql

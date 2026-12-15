@@ -4,16 +4,21 @@ Design rules:
 - Scores and money are exact ``NUMERIC`` (ADR-0004).
 - Timestamps are timezone-aware.
 - State columns are checked against the domain state machines.
-- Every foreign key is indexed.
+- Every foreign key is indexed, by its own index or as the first column of a wider one.
 - The unique keys enforce idempotency (TC-08) and "finalize once" (FR-14).
-- Immutability triggers on evaluations, verification, reviews, corrections and the audit log
-  are created in migration 0001 (FR-15, FR-18).
+- Scores are range-checked, which also refuses NaN. A score with too many decimals is refused,
+  never rounded by the database.
+- Model output is kept as ``JSON`` text, not ``JSONB``: JSONB reorders keys and cannot hold every
+  string a model can return (invariant 7).
+- Migration 0001 adds what tables cannot express: the immutability triggers, the audit-chain
+  guard, row-level security and the application role (FR-15, FR-18).
 """
 
 from enum import StrEnum
 from typing import Final
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -37,6 +42,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase
 
 from app.domain.states import HackathonState, JobState, RubricState, SubmissionState
+from app.verification.decide import D_THRESHOLD, Decision
+from app.verification.gates import ValidationStatus
+from app.verification.outcomes import FailureKind
+from app.verification.scoring import FINAL_SCORE_METHOD
 
 NAMING: Final = {
     "ix": "ix_%(table_name)s_%(column_0_N_name)s",
@@ -48,6 +57,20 @@ NAMING: Final = {
 ROLES: Final = ("STUDENT", "ORGANIZER", "JUDGE", "ADMINISTRATOR")
 MAX_FILE_BYTES: Final = 10 * 1024 * 1024
 MIN_JUSTIFICATION_CHARS: Final = 30
+# The role the API and worker use. It is not the owner, so it cannot disable a trigger.
+APP_ROLE: Final = "dual_lens_app"
+# History: rows are added and never changed (FR-15, FR-18, NFR-12).
+APPEND_ONLY: Final = (
+    "audit_logs",
+    "evaluations",
+    "criterion_scores",
+    "evidence_references",
+    "verification_results",
+    "manual_reviews",
+    "corrections",
+    "evaluation_packages",
+    "config_changes",
+)
 
 
 class Base(DeclarativeBase):
@@ -58,8 +81,9 @@ def _pk() -> Column[object]:
     return Column("id", Uuid, primary_key=True, server_default=text("gen_random_uuid()"))
 
 
-def _fk(name: str, target: str, *, nullable: bool = False) -> Column[object]:
-    return Column(name, Uuid, ForeignKey(target), nullable=nullable, index=True)
+def _fk(name: str, target: str, *, nullable: bool = False, index: bool = True) -> Column[object]:
+    """Pass ``index=False`` only when a wider index or unique key starts with this column."""
+    return Column(name, Uuid, ForeignKey(target), nullable=nullable, index=index)
 
 
 def _ts(name: str, *, nullable: bool = False, now: bool = True) -> Column[object]:
@@ -73,13 +97,22 @@ def _in(column: str, values: tuple[str, ...], name: str) -> CheckConstraint:
     return CheckConstraint(f"{column} IN ({quoted})", name=name)
 
 
-def _state(enum: type[StrEnum]) -> CheckConstraint:
-    return _in("state", tuple(m.value for m in enum), "state_valid")
+def _enum(column: str, enum: type[StrEnum]) -> CheckConstraint:
+    return _in(column, tuple(m.value for m in enum), f"{column}_valid")
 
 
 def _min_text(column: str) -> CheckConstraint:
+    trimmed = f"btrim({column}, E' \\t\\r\\n')"
     return CheckConstraint(
-        f"char_length({column}) >= {MIN_JUSTIFICATION_CHARS}", name=f"{column}_min_length"
+        f"char_length({trimmed}) >= {MIN_JUSTIFICATION_CHARS}", name=f"{column}_min_length"
+    )
+
+
+def _final_score(column: str) -> tuple[CheckConstraint, CheckConstraint]:
+    """0 to 100 with one decimal place (SRS 5.2). NaN sorts above 100, so it is refused too."""
+    return (
+        CheckConstraint(f"{column} BETWEEN 0 AND 100", name=f"{column}_range"),
+        CheckConstraint(f"{column} = round({column}, 1)", name=f"{column}_one_decimal"),
     )
 
 
@@ -89,9 +122,10 @@ users = Table(
     "users",
     m,
     Column("id", Uuid, primary_key=True),  # the Supabase Auth user id
-    Column("email", Text, nullable=False, unique=True),
+    Column("email", Text, nullable=False),
     _ts("created_at"),
 )
+Index("uq_users_email_lower", func.lower(users.c.email), unique=True)
 user_profiles = Table(
     "user_profiles",
     m,
@@ -125,14 +159,17 @@ hackathons = Table(
     Column("budget_cap", Numeric(14, 6)),
     _ts("created_at"),
     _ts("updated_at"),
-    _state(HackathonState),
+    _enum("state", HackathonState),
     CheckConstraint("min_team_size >= 1 AND max_team_size >= min_team_size", name="team_size"),
+    CheckConstraint(
+        "budget_cap >= 0 AND budget_cap < 'Infinity'::numeric", name="budget_cap_range"
+    ),
 )
 teams = Table(
     "teams",
     m,
     _pk(),
-    _fk("hackathon_id", "hackathons.id"),
+    _fk("hackathon_id", "hackathons.id", index=False),
     Column("name", Text, nullable=False),
     Column("join_code", Text, nullable=False, unique=True),
     _fk("created_by", "users.id"),
@@ -145,17 +182,18 @@ team_members = Table(
     m,
     Column("team_id", Uuid, nullable=False),
     Column("hackathon_id", Uuid, nullable=False),
-    _fk("user_id", "users.id"),
+    _fk("user_id", "users.id", index=False),
     _ts("joined_at"),
     PrimaryKeyConstraint("team_id", "user_id"),
     UniqueConstraint("hackathon_id", "user_id"),  # one team per student per hackathon (FR-04)
     ForeignKeyConstraint(["team_id", "hackathon_id"], ["teams.id", "teams.hackathon_id"]),
+    Index(None, "user_id", "team_id"),
 )
 rubrics = Table(
     "rubrics",
     m,
     _pk(),
-    _fk("hackathon_id", "hackathons.id"),
+    _fk("hackathon_id", "hackathons.id", index=False),
     Column("version", Text, nullable=False),
     Column("state", Text, nullable=False, server_default=RubricState.DRAFT.value),
     Column("fingerprint", Text),
@@ -163,7 +201,7 @@ rubrics = Table(
     _ts("approved_at", nullable=True, now=False),
     _ts("created_at"),
     UniqueConstraint("hackathon_id", "version"),
-    _state(RubricState),
+    _enum("state", RubricState),
     CheckConstraint(
         "state = 'DRAFT' OR (fingerprint IS NOT NULL AND approved_by IS NOT NULL)",
         name="approved_has_fingerprint",
@@ -173,7 +211,7 @@ rubric_criteria = Table(
     "rubric_criteria",
     m,
     _pk(),
-    _fk("rubric_id", "rubrics.id"),
+    _fk("rubric_id", "rubrics.id", index=False),
     Column("criterion_id", Text, nullable=False),
     Column("name", Text, nullable=False),
     Column("description", Text, nullable=False, server_default=""),
@@ -182,21 +220,27 @@ rubric_criteria = Table(
     Column("position", Integer, nullable=False),
     UniqueConstraint("rubric_id", "criterion_id"),
     UniqueConstraint("rubric_id", "position"),
-    CheckConstraint("max_marks > 0", name="max_marks_positive"),
+    CheckConstraint("max_marks > 0 AND max_marks <= 100", name="max_marks_range"),
 )
 submissions = Table(
     "submissions",
     m,
     _pk(),
-    _fk("hackathon_id", "hackathons.id"),
-    Column("team_id", Uuid, ForeignKey("teams.id"), nullable=False, unique=True),
+    _fk("hackathon_id", "hackathons.id", index=False),
+    Column("team_id", Uuid, nullable=False, unique=True),
     Column("state", Text, nullable=False, server_default=SubmissionState.DRAFT.value),
     Column("github_url", Text),
     _ts("consent_at", nullable=True, now=False),
     _ts("submitted_at", nullable=True, now=False),
     _ts("created_at"),
     _ts("updated_at"),
-    _state(SubmissionState),
+    _enum("state", SubmissionState),
+    ForeignKeyConstraint(["team_id", "hackathon_id"], ["teams.id", "teams.hackathon_id"]),
+    CheckConstraint(
+        "state = 'DRAFT' OR (submitted_at IS NOT NULL AND consent_at IS NOT NULL)",
+        name="submitted_with_consent",
+    ),
+    Index(None, "hackathon_id", "state"),
 )
 submission_files = Table(
     "submission_files",
@@ -210,24 +254,32 @@ submission_files = Table(
     Column("sha256", Text, nullable=False),
     _ts("uploaded_at"),
     CheckConstraint(f"size_bytes > 0 AND size_bytes <= {MAX_FILE_BYTES}", name="size_limit"),
+    CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256_format"),
 )
 evaluation_packages = Table(
     "evaluation_packages",
     m,
     _pk(),
-    _fk("submission_id", "submissions.id"),
+    _fk("submission_id", "submissions.id", index=False),
     _fk("rubric_id", "rubrics.id"),
-    Column("package_hash", Text, nullable=False, unique=True),
+    Column("package_hash", Text, nullable=False),
     Column("prompt_version", Text, nullable=False),
-    Column("package_json", JSONB, nullable=False),
+    Column("package_json", Text, nullable=False),  # canonical JSON, exactly as hashed
     _ts("created_at"),
+    # Per submission: packages carry no team identity (SEC-13), so two teams can share a hash.
+    UniqueConstraint("submission_id", "package_hash"),
+    UniqueConstraint("id", "submission_id"),
+    CheckConstraint(
+        "package_hash = 'sha256:' || encode(sha256(convert_to(package_json, 'UTF8')), 'hex')",
+        name="hash_matches_package",
+    ),
 )
 evaluation_jobs = Table(
     "evaluation_jobs",
     m,
     _pk(),
     _fk("submission_id", "submissions.id"),
-    _fk("package_id", "evaluation_packages.id"),
+    Column("package_id", Uuid, nullable=False, index=True),
     Column("idempotency_key", Text, nullable=False, unique=True),
     Column("state", Text, nullable=False, server_default=JobState.PENDING.value),
     Column("recoveries", Integer, nullable=False, server_default="0"),
@@ -235,14 +287,26 @@ evaluation_jobs = Table(
     Column("locked_by", Text),
     _ts("created_at"),
     _ts("updated_at"),
-    _state(JobState),
-    Index(None, "state", "locked_until"),
+    _enum("state", JobState),
+    ForeignKeyConstraint(
+        ["package_id", "submission_id"],
+        ["evaluation_packages.id", "evaluation_packages.submission_id"],
+    ),
+    CheckConstraint("recoveries >= 0", name="recoveries_not_negative"),
+    CheckConstraint("(locked_by IS NULL) = (locked_until IS NULL)", name="lease_has_owner"),
+    # Serves claim_next_job: waiting jobs only, oldest first.
+    Index(
+        "ix_evaluation_jobs_claim",
+        "created_at",
+        "id",
+        postgresql_where=text(f"state = '{JobState.PENDING.value}'"),
+    ),
 )
 evaluations = Table(
     "evaluations",
     m,
     _pk(),
-    _fk("job_id", "evaluation_jobs.id"),
+    _fk("job_id", "evaluation_jobs.id", index=False),
     Column("evaluator", Text, nullable=False),
     Column("model_requested", Text, nullable=False),
     Column("model_reported", Text),
@@ -252,8 +316,8 @@ evaluations = Table(
     Column("outcome", Text, nullable=False),
     Column("validation_status", Text),
     Column("failure_kind", Text),
-    Column("raw_output", Text),
-    Column("attempts", JSONB, nullable=False, server_default="[]"),
+    Column("raw_output", JSON(none_as_null=True)),
+    Column("attempts", JSON, nullable=False, server_default="[]"),
     Column("reported_total", Numeric(asdecimal=True)),
     Column("server_total", Numeric(asdecimal=True)),
     Column("suspected_injection", Boolean, nullable=False, server_default="false"),
@@ -261,25 +325,45 @@ evaluations = Table(
     UniqueConstraint("job_id", "evaluator"),
     _in("evaluator", ("A", "B"), "evaluator_valid"),
     _in("outcome", ("COMPLETED", "FAILED", "MISSING"), "outcome_valid"),
+    _enum("validation_status", ValidationStatus),
+    _enum("failure_kind", FailureKind),
+    CheckConstraint(
+        "(outcome = 'COMPLETED') = (validation_status IS NOT NULL) "
+        "AND (outcome = 'COMPLETED') = (raw_output IS NOT NULL) "
+        "AND (outcome = 'FAILED') = (failure_kind IS NOT NULL)",
+        name="outcome_shape",
+    ),
+    # An INVALID output's numbers cannot be trusted (DEC-44). They stay in raw_output only.
+    CheckConstraint(
+        "coalesce(validation_status = 'VALID', false) = (server_total IS NOT NULL) "
+        "AND coalesce(validation_status = 'VALID', false) = (reported_total IS NOT NULL)",
+        name="totals_only_when_valid",
+    ),
+    CheckConstraint(
+        "server_total BETWEEN 0 AND 100 AND reported_total BETWEEN 0 AND 100", name="total_range"
+    ),
 )
 criterion_scores = Table(
     "criterion_scores",
     m,
     _pk(),
-    _fk("evaluation_id", "evaluations.id"),
+    _fk("evaluation_id", "evaluations.id", index=False),
     Column("criterion_id", Text, nullable=False),
     Column("score", Numeric(asdecimal=True), nullable=False),
     Column("insufficient_evidence", Boolean, nullable=False, server_default="false"),
     Column("insufficient_evidence_reason", Text),
     Column("justification", Text, nullable=False),
     Column("feedback", Text, nullable=False),
+    UniqueConstraint("evaluation_id", "criterion_id"),
+    CheckConstraint("score BETWEEN 0 AND 100", name="score_range"),
 )
 evidence_references = Table(
     "evidence_references",
     m,
     _pk(),
-    _fk("criterion_score_id", "criterion_scores.id"),
+    _fk("criterion_score_id", "criterion_scores.id", index=False),
     Column("unit_id", Text, nullable=False),
+    UniqueConstraint("criterion_score_id", "unit_id"),
 )
 verification_results = Table(
     "verification_results",
@@ -292,13 +376,26 @@ verification_results = Table(
     Column("sb", Numeric(asdecimal=True)),
     Column("d", Numeric(asdecimal=True)),
     Column("gap_limit", Numeric(asdecimal=True), nullable=False),
-    Column("final_score", Numeric(5, 1, asdecimal=True)),
+    Column("final_score", Numeric(asdecimal=True)),
     Column("method", Text),
     _ts("created_at"),
-    _in("decision", ("AUTO_FINALIZED", "MANUAL_REVIEW"), "decision_valid"),
+    _enum("decision", Decision),
     CheckConstraint(
         "(decision = 'AUTO_FINALIZED') = (final_score IS NOT NULL)", name="score_only_when_auto"
     ),
+    # The engine decides (BR-04, BR-05). This stops any other code path from getting it wrong.
+    CheckConstraint(
+        f"decision <> 'AUTO_FINALIZED' OR (d IS NOT NULL AND d <= {D_THRESHOLD} "
+        f"AND method IS NOT NULL AND method = '{FINAL_SCORE_METHOD}')",
+        name="auto_within_threshold",
+    ),
+    CheckConstraint("d = abs(sa - sb)", name="d_is_the_difference"),
+    CheckConstraint(
+        "sa BETWEEN 0 AND 100 AND sb BETWEEN 0 AND 100 AND d BETWEEN 0 AND 100",
+        name="score_range",
+    ),
+    CheckConstraint("gap_limit > 0 AND gap_limit < 1", name="gap_limit_range"),
+    *_final_score("final_score"),
 )
 manual_reviews = Table(
     "manual_reviews",
@@ -306,35 +403,40 @@ manual_reviews = Table(
     _pk(),
     Column("job_id", Uuid, ForeignKey("evaluation_jobs.id"), nullable=False, unique=True),
     _fk("judge_id", "users.id"),
-    Column("final_score", Numeric(5, 1, asdecimal=True)),
+    Column("final_score", Numeric(asdecimal=True)),
     Column("criterion_scores", JSONB),
     Column("justification", Text, nullable=False),
     Column("student_comment", Text),
     Column("judge_notes", Text),
     _ts("finalized_at"),
     _min_text("justification"),
+    *_final_score("final_score"),
 )
 review_assignments = Table(
     "review_assignments",
     m,
     _pk(),
-    _fk("job_id", "evaluation_jobs.id"),
-    _fk("judge_id", "users.id"),
+    _fk("job_id", "evaluation_jobs.id", index=False),
+    _fk("judge_id", "users.id", index=False),
     _fk("assigned_by", "users.id"),
     _ts("assigned_at"),
     UniqueConstraint("job_id", "judge_id"),
+    Index(None, "judge_id", "job_id"),
 )
 corrections = Table(
     "corrections",
     m,
     _pk(),
-    _fk("submission_id", "submissions.id"),
-    Column("previous_score", Numeric(5, 1, asdecimal=True)),
-    Column("new_score", Numeric(5, 1, asdecimal=True), nullable=False),
+    _fk("submission_id", "submissions.id", index=False),
+    Column("previous_score", Numeric(asdecimal=True)),
+    Column("new_score", Numeric(asdecimal=True), nullable=False),
     Column("justification", Text, nullable=False),
     _fk("corrected_by", "users.id"),
     _ts("corrected_at"),
     _min_text("justification"),
+    *_final_score("previous_score"),
+    *_final_score("new_score"),
+    Index(None, "submission_id", "corrected_at"),
 )
 spot_checks = Table(
     "spot_checks",
@@ -347,13 +449,14 @@ spot_checks = Table(
     _fk("checked_by", "users.id", nullable=True),
     _ts("selected_at"),
     _ts("checked_at", nullable=True, now=False),
+    CheckConstraint("share > 0 AND share <= 1", name="share_range"),
 )
 audit_logs = Table(
     "audit_logs",
     m,
     Column("sequence", BigInteger, primary_key=True, autoincrement=False),
     Column("event_json", Text, nullable=False),
-    Column("previous_hash", Text, nullable=False),
+    Column("previous_hash", Text, nullable=False, unique=True),
     Column("row_hash", Text, nullable=False, unique=True),
     _ts("created_at"),
     CheckConstraint("sequence >= 1", name="sequence_positive"),
@@ -370,6 +473,11 @@ notification_outbox = Table(
     _ts("created_at"),
     _ts("sent_at", nullable=True, now=False),
     _in("status", ("PENDING", "SENT", "FAILED"), "status_valid"),
+    Index(
+        "ix_notification_outbox_pending",
+        "created_at",
+        postgresql_where=text("status = 'PENDING'"),
+    ),
 )
 benchmark_runs = Table(
     "benchmark_runs",

@@ -4,7 +4,19 @@
 
 **Verdict:** the table design is sound. The uniqueness and idempotency keys are correct. Migration 0001 has never been applied anywhere, so these fixes go into 0001 itself rather than a 0002.
 
-Each fix is done test-first. Offline-SQL assertions cover it now, and integration tests cover it once a database exists.
+**Status, 15 Dec 2026:** every "must fix" item is done in 0001, plus M4, M5, M6 (`config_changes`), M8 and the `search_path` part of M9. The fixes were test-first against a real Postgres 16.16. Run against the old schema, the new tests gave 60 failures; now all pass (`tests/integration/test_schema_rules.py`).
+
+Where the result differs from the plan below:
+
+- **H1:** the role is called `dual_lens_app`. It is created by the migration, cannot log in and does not own the tables. A deployment makes its login user a member.
+- **H4:** the trigger also recomputes each row's hash, so separate hex-format checks are not needed.
+- **M2, found while fixing:** `package_hash` was unique across all submissions. Packages carry no team identity (SEC-13), so two teams with identical work share a hash, and the second could never have been evaluated. The key is now `(submission_id, package_hash)`. The package is stored as its exact canonical text, and the database checks it against the hash.
+- **M3:** `final_score` columns are plain NUMERIC with a one-decimal check. `NUMERIC(5,1)` would have rounded silently.
+- **M3, extra:** the database refuses an AUTO_FINALIZED decision unless `D <= 5.00`, `D = |SA - SB|` and the method is `MEAN_OF_TWO`.
+- **Reviewer suggestion not taken:** `manual_reviews.final_score` stays nullable, because a judge may leave an unsupported submission unscored (DEC-24).
+- **M5:** no index on `hackathons(state)`. There will be a handful of hackathons, so it would never be used.
+
+Still open, for Phase 4: M7 (state transitions), M9 (helpers for per-user policies), M10 (`ON DELETE` and anonymisation), and the M1 check that a package's rubric is APPROVED.
 
 ## Must fix before CHECKPOINT 3
 

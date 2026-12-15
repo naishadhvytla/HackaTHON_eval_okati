@@ -1,15 +1,22 @@
-"""Initial schema: SRS section 9 entities, DEC-36 tables and immutability triggers.
+"""Initial schema: SRS section 9 entities, DEC-36 tables and the rules tables cannot express.
 
 Revision ID: 0001
 Revises:
-Create Date: 2026-12-14
+Create Date: 2026-12-15
 
 The table and index operations were rendered from ``app.db.models`` with Alembic's operation
-renderer. The trigger SQL below is hand-written:
+renderer, and an integration test compares the two on a real database. The SQL below is
+hand-written:
 - Append-only tables reject UPDATE, DELETE and TRUNCATE (FR-15, FR-18, NFR-12).
-- An approved rubric cannot change, except to move to SUPERSEDED (FR-03).
+- An approved rubric and its criteria cannot change, except to become SUPERSEDED (FR-03).
+- An audit row must continue the hash chain (FR-18).
+- Row-level security is on everywhere and Supabase's public API roles have no access.
+- The application connects as a member of ``dual_lens_app``. That role does not own the tables, so
+  it can neither disable a trigger nor change history. The owner still could, and the hash chain
+  is what exposes that (TC-26).
 
-Row-level security policies come with auth in Phase 4.
+Triggers are ENABLE ALWAYS: plain triggers are skipped when session_replication_role is replica.
+Functions pin an empty search_path, so a caller cannot substitute its own tables.
 """
 
 from collections.abc import Sequence
@@ -33,10 +40,28 @@ APPEND_ONLY = (
     "manual_reviews",
     "corrections",
     "evaluation_packages",
+    "config_changes",
+)
+MUTABLE = (
+    "users",
+    "user_profiles",
+    "user_roles",
+    "hackathons",
+    "teams",
+    "team_members",
+    "rubrics",
+    "rubric_criteria",
+    "submissions",
+    "submission_files",
+    "evaluation_jobs",
+    "review_assignments",
+    "spot_checks",
+    "notification_outbox",
+    "benchmark_runs",
 )
 
 FORBID_CHANGE = """
-CREATE FUNCTION forbid_change() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION forbid_change() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
     RAISE EXCEPTION 'table % is append-only: % is not allowed', TG_TABLE_NAME, TG_OP
         USING ERRCODE = 'restrict_violation';
@@ -44,44 +69,146 @@ END
 $$;
 """
 
+# Comparing whole rows means a column added later is protected without editing this function.
 GUARD_RUBRIC = """
-CREATE FUNCTION guard_rubric() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION guard_rubric() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
-    IF OLD.state <> 'DRAFT' THEN
-        IF TG_OP = 'DELETE' OR NOT (
-            OLD.state = 'APPROVED' AND NEW.state = 'SUPERSEDED'
-            AND (NEW.hackathon_id, NEW.version, NEW.fingerprint, NEW.approved_by, NEW.approved_at)
-                IS NOT DISTINCT FROM
-                (OLD.hackathon_id, OLD.version, OLD.fingerprint, OLD.approved_by, OLD.approved_at)
-        ) THEN
-            RAISE EXCEPTION 'rubric % is % and cannot be changed', OLD.id, OLD.state
+    IF TG_OP = 'DELETE' THEN
+        IF OLD.state = 'DRAFT' THEN
+            RETURN OLD;
+        END IF;
+    ELSIF (OLD.state = 'DRAFT' AND NEW.state IN ('DRAFT', 'APPROVED'))
+        OR (OLD.state = 'APPROVED' AND NEW.state = 'SUPERSEDED'
+            AND to_jsonb(NEW) - 'state' = to_jsonb(OLD) - 'state')
+    THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'rubric % is % and cannot be changed this way', OLD.id, OLD.state
+        USING ERRCODE = 'restrict_violation';
+END
+$$;
+"""
+
+# Moving a criterion changes two rubrics, so both are checked. FOR SHARE waits for an approval
+# that is still in progress and then sees its result. The fixed order prevents deadlocks.
+GUARD_RUBRIC_CRITERIA = """
+CREATE FUNCTION guard_rubric_criteria() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+    parent uuid;
+    parent_state text;
+BEGIN
+    FOR parent IN
+        SELECT DISTINCT r FROM unnest(ARRAY[OLD.rubric_id, NEW.rubric_id]) AS r
+            WHERE r IS NOT NULL ORDER BY r
+    LOOP
+        SELECT state INTO parent_state FROM public.rubrics WHERE id = parent FOR SHARE;
+        IF parent_state IS DISTINCT FROM 'DRAFT' THEN
+            RAISE EXCEPTION 'criteria of a % rubric cannot be changed', parent_state
                 USING ERRCODE = 'restrict_violation';
         END IF;
-    END IF;
+    END LOOP;
     RETURN COALESCE(NEW, OLD);
 END
 $$;
 """
 
-GUARD_RUBRIC_CRITERIA = """
-CREATE FUNCTION guard_rubric_criteria() RETURNS trigger LANGUAGE plpgsql AS $$
+# The lock key and the genesis hash equal AUDIT_LOCK_KEY and GENESIS_HASH in app.audit (a test
+# compares them). The application takes the same lock first, so this never waits twice.
+GUARD_AUDIT_CHAIN = """
+CREATE FUNCTION guard_audit_chain() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 DECLARE
-    parent_state text;
+    head record;
 BEGIN
-    SELECT state INTO parent_state FROM rubrics
-        WHERE id = COALESCE(NEW.rubric_id, OLD.rubric_id);
-    IF parent_state IS DISTINCT FROM 'DRAFT' THEN
-        RAISE EXCEPTION 'criteria of a % rubric cannot be changed', parent_state
+    PERFORM pg_advisory_xact_lock(7238799094370889331);
+    SELECT sequence, row_hash INTO head
+        FROM public.audit_logs ORDER BY sequence DESC LIMIT 1;
+    IF NEW.sequence <> COALESCE(head.sequence, 0) + 1
+        OR NEW.previous_hash <> COALESCE(
+            head.row_hash, '0000000000000000000000000000000000000000000000000000000000000000')
+        OR NEW.row_hash <> encode(
+            sha256(convert_to(NEW.previous_hash || NEW.event_json, 'UTF8')), 'hex')
+    THEN
+        RAISE EXCEPTION 'row % does not continue the audit chain', NEW.sequence
             USING ERRCODE = 'restrict_violation';
     END IF;
-    RETURN COALESCE(NEW, OLD);
+    RETURN NEW;
 END
 $$;
 """
+
+# Roles belong to the whole server, so the role may already exist. It cannot log in: a deployment
+# creates a login user and makes it a member.
+CREATE_APP_ROLE = """
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'dual_lens_app') THEN
+        CREATE ROLE dual_lens_app NOLOGIN;
+    END IF;
+END
+$$;
+"""
+
+# Supabase grants its public API roles ALL on every new table in public. A plain Postgres does
+# not have these roles, hence the loop.
+CLOSE_PUBLIC_API = """
+DO $$
+DECLARE
+    api_role text;
+BEGIN
+    FOR api_role IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')
+    LOOP
+        EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %I', api_role);
+        EXECUTE format(
+            'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM %I', api_role);
+    END LOOP;
+END
+$$;
+"""
+
+
+def _trigger(name: str, when: str, table: str, function: str, *, each: str = "ROW") -> None:
+    op.execute(
+        f"CREATE TRIGGER {name} {when} ON {table} FOR EACH {each} EXECUTE FUNCTION {function}()"
+    )
+    op.execute(f"ALTER TABLE {table} ENABLE ALWAYS TRIGGER {name}")
+
+
+def _create_triggers() -> None:
+    for function in (FORBID_CHANGE, GUARD_RUBRIC, GUARD_RUBRIC_CRITERIA, GUARD_AUDIT_CHAIN):
+        op.execute(function)
+    for table in APPEND_ONLY:
+        _trigger(f"{table}_append_only", "BEFORE UPDATE OR DELETE", table, "forbid_change")
+    for table in (*APPEND_ONLY, "rubrics", "rubric_criteria"):
+        _trigger(
+            f"{table}_no_truncate", "BEFORE TRUNCATE", table, "forbid_change", each="STATEMENT"
+        )
+    _trigger(
+        "rubrics_immutable_once_approved", "BEFORE UPDATE OR DELETE", "rubrics", "guard_rubric"
+    )
+    _trigger(
+        "rubric_criteria_immutable_once_approved",
+        "BEFORE INSERT OR UPDATE OR DELETE",
+        "rubric_criteria",
+        "guard_rubric_criteria",
+    )
+    _trigger("audit_logs_continue_chain", "BEFORE INSERT", "audit_logs", "guard_audit_chain")
+
+
+def _set_access() -> None:
+    op.execute(CREATE_APP_ROLE)
+    op.execute("GRANT USAGE ON SCHEMA public TO dual_lens_app")
+    op.execute("ALTER TABLE alembic_version ENABLE ROW LEVEL SECURITY")
+    for table in (*APPEND_ONLY, *MUTABLE):
+        rights = "SELECT, INSERT" if table in APPEND_ONLY else "SELECT, INSERT, UPDATE, DELETE"
+        op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
+        op.execute(f"GRANT {rights} ON {table} TO dual_lens_app")
+        op.execute(
+            f"CREATE POLICY {table}_app ON {table} TO dual_lens_app USING (true) WITH CHECK (true)"
+        )
+    op.execute(CLOSE_PUBLIC_API)
 
 
 def upgrade() -> None:
-
     op.create_table(
         "audit_logs",
         sa.Column("sequence", sa.BigInteger(), autoincrement=False, nullable=False),
@@ -96,6 +223,7 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint("sequence >= 1", name=op.f("ck_audit_logs_sequence_positive")),
         sa.PrimaryKeyConstraint("sequence", name=op.f("pk_audit_logs")),
+        sa.UniqueConstraint("previous_hash", name=op.f("uq_audit_logs_previous_hash")),
         sa.UniqueConstraint("row_hash", name=op.f("uq_audit_logs_row_hash")),
     )
     op.create_table(
@@ -109,7 +237,9 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_users")),
-        sa.UniqueConstraint("email", name=op.f("uq_users_email")),
+    )
+    op.create_index(
+        "uq_users_email_lower", "users", [sa.literal_column("lower(email)")], unique=True
     )
     op.create_table(
         "config_changes",
@@ -129,6 +259,9 @@ def upgrade() -> None:
             ["changed_by"], ["users.id"], name=op.f("fk_config_changes_changed_by_users")
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_config_changes")),
+    )
+    op.create_index(
+        op.f("ix_config_changes_changed_by"), "config_changes", ["changed_by"], unique=False
     )
     op.create_table(
         "hackathons",
@@ -155,6 +288,10 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
+            "budget_cap >= 0 AND budget_cap < 'Infinity'::numeric",
+            name=op.f("ck_hackathons_budget_cap_range"),
+        ),
+        sa.CheckConstraint(
             "state IN ('DRAFT', 'PUBLISHED', 'SUBMISSIONS_CLOSED', 'EVALUATION', 'COMPLETED')",
             name=op.f("ck_hackathons_state_valid"),
         ),
@@ -167,6 +304,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_hackathons")),
     )
+    op.create_index(op.f("ix_hackathons_owner_id"), "hackathons", ["owner_id"], unique=False)
     op.create_table(
         "notification_outbox",
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
@@ -190,6 +328,19 @@ def upgrade() -> None:
             ["recipient_id"], ["users.id"], name=op.f("fk_notification_outbox_recipient_id_users")
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_notification_outbox")),
+    )
+    op.create_index(
+        "ix_notification_outbox_pending",
+        "notification_outbox",
+        ["created_at"],
+        unique=False,
+        postgresql_where=sa.text("status = 'PENDING'"),
+    )
+    op.create_index(
+        op.f("ix_notification_outbox_recipient_id"),
+        "notification_outbox",
+        ["recipient_id"],
+        unique=False,
     )
     op.create_table(
         "user_profiles",
@@ -230,6 +381,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("user_id", "role", name=op.f("pk_user_roles")),
     )
+    op.create_index(op.f("ix_user_roles_granted_by"), "user_roles", ["granted_by"], unique=False)
     op.create_table(
         "benchmark_runs",
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
@@ -254,6 +406,12 @@ def upgrade() -> None:
             name=op.f("fk_benchmark_runs_hackathon_id_hackathons"),
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_benchmark_runs")),
+    )
+    op.create_index(
+        op.f("ix_benchmark_runs_accepted_by"), "benchmark_runs", ["accepted_by"], unique=False
+    )
+    op.create_index(
+        op.f("ix_benchmark_runs_hackathon_id"), "benchmark_runs", ["hackathon_id"], unique=False
     )
     op.create_table(
         "rubrics",
@@ -288,6 +446,7 @@ def upgrade() -> None:
             "hackathon_id", "version", name=op.f("uq_rubrics_hackathon_id_version")
         ),
     )
+    op.create_index(op.f("ix_rubrics_approved_by"), "rubrics", ["approved_by"], unique=False)
     op.create_table(
         "teams",
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
@@ -312,6 +471,7 @@ def upgrade() -> None:
         sa.UniqueConstraint("id", "hackathon_id", name=op.f("uq_teams_id_hackathon_id")),
         sa.UniqueConstraint("join_code", name=op.f("uq_teams_join_code")),
     )
+    op.create_index(op.f("ix_teams_created_by"), "teams", ["created_by"], unique=False)
     op.create_table(
         "rubric_criteria",
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
@@ -324,7 +484,9 @@ def upgrade() -> None:
             "bands", postgresql.JSONB(astext_type=sa.Text()), server_default="[]", nullable=False
         ),
         sa.Column("position", sa.Integer(), nullable=False),
-        sa.CheckConstraint("max_marks > 0", name=op.f("ck_rubric_criteria_max_marks_positive")),
+        sa.CheckConstraint(
+            "max_marks > 0 AND max_marks <= 100", name=op.f("ck_rubric_criteria_max_marks_range")
+        ),
         sa.ForeignKeyConstraint(
             ["rubric_id"], ["rubrics.id"], name=op.f("fk_rubric_criteria_rubric_id_rubrics")
         ),
@@ -358,6 +520,10 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
+            "state = 'DRAFT' OR (submitted_at IS NOT NULL AND consent_at IS NOT NULL)",
+            name=op.f("ck_submissions_submitted_with_consent"),
+        ),
+        sa.CheckConstraint(
             "state IN ('DRAFT', 'SUBMITTED', 'UNDER_EVALUATION', 'AUTO_FINALIZED', 'PENDING_HUMAN_REVIEW', 'UNSUPPORTED', 'FINALIZED', 'RELEASED')",
             name=op.f("ck_submissions_state_valid"),
         ),
@@ -365,10 +531,18 @@ def upgrade() -> None:
             ["hackathon_id"], ["hackathons.id"], name=op.f("fk_submissions_hackathon_id_hackathons")
         ),
         sa.ForeignKeyConstraint(
-            ["team_id"], ["teams.id"], name=op.f("fk_submissions_team_id_teams")
+            ["team_id", "hackathon_id"],
+            ["teams.id", "teams.hackathon_id"],
+            name=op.f("fk_submissions_team_id_hackathon_id_teams"),
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_submissions")),
         sa.UniqueConstraint("team_id", name=op.f("uq_submissions_team_id")),
+    )
+    op.create_index(
+        op.f("ix_submissions_hackathon_id_state"),
+        "submissions",
+        ["hackathon_id", "state"],
+        unique=False,
     )
     op.create_table(
         "team_members",
@@ -391,12 +565,18 @@ def upgrade() -> None:
             "hackathon_id", "user_id", name=op.f("uq_team_members_hackathon_id_user_id")
         ),
     )
+    op.create_index(
+        op.f("ix_team_members_user_id_team_id"),
+        "team_members",
+        ["user_id", "team_id"],
+        unique=False,
+    )
     op.create_table(
         "corrections",
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
         sa.Column("submission_id", sa.Uuid(), nullable=False),
-        sa.Column("previous_score", sa.Numeric(precision=5, scale=1), nullable=True),
-        sa.Column("new_score", sa.Numeric(precision=5, scale=1), nullable=False),
+        sa.Column("previous_score", sa.Numeric(), nullable=True),
+        sa.Column("new_score", sa.Numeric(), nullable=False),
         sa.Column("justification", sa.Text(), nullable=False),
         sa.Column("corrected_by", sa.Uuid(), nullable=False),
         sa.Column(
@@ -406,7 +586,21 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
-            "char_length(justification) >= 30", name=op.f("ck_corrections_justification_min_length")
+            "char_length(btrim(justification, E' \\t\\r\\n')) >= 30",
+            name=op.f("ck_corrections_justification_min_length"),
+        ),
+        sa.CheckConstraint(
+            "new_score = round(new_score, 1)", name=op.f("ck_corrections_new_score_one_decimal")
+        ),
+        sa.CheckConstraint(
+            "new_score BETWEEN 0 AND 100", name=op.f("ck_corrections_new_score_range")
+        ),
+        sa.CheckConstraint(
+            "previous_score = round(previous_score, 1)",
+            name=op.f("ck_corrections_previous_score_one_decimal"),
+        ),
+        sa.CheckConstraint(
+            "previous_score BETWEEN 0 AND 100", name=op.f("ck_corrections_previous_score_range")
         ),
         sa.ForeignKeyConstraint(
             ["corrected_by"], ["users.id"], name=op.f("fk_corrections_corrected_by_users")
@@ -418,6 +612,15 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_corrections")),
     )
+    op.create_index(
+        op.f("ix_corrections_corrected_by"), "corrections", ["corrected_by"], unique=False
+    )
+    op.create_index(
+        op.f("ix_corrections_submission_id_corrected_at"),
+        "corrections",
+        ["submission_id", "corrected_at"],
+        unique=False,
+    )
     op.create_table(
         "evaluation_packages",
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
@@ -425,12 +628,16 @@ def upgrade() -> None:
         sa.Column("rubric_id", sa.Uuid(), nullable=False),
         sa.Column("package_hash", sa.Text(), nullable=False),
         sa.Column("prompt_version", sa.Text(), nullable=False),
-        sa.Column("package_json", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("package_json", sa.Text(), nullable=False),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
             server_default=sa.text("now()"),
             nullable=False,
+        ),
+        sa.CheckConstraint(
+            "package_hash = 'sha256:' || encode(sha256(convert_to(package_json, 'UTF8')), 'hex')",
+            name=op.f("ck_evaluation_packages_hash_matches_package"),
         ),
         sa.ForeignKeyConstraint(
             ["rubric_id"], ["rubrics.id"], name=op.f("fk_evaluation_packages_rubric_id_rubrics")
@@ -441,7 +648,17 @@ def upgrade() -> None:
             name=op.f("fk_evaluation_packages_submission_id_submissions"),
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_evaluation_packages")),
-        sa.UniqueConstraint("package_hash", name=op.f("uq_evaluation_packages_package_hash")),
+        sa.UniqueConstraint(
+            "id", "submission_id", name=op.f("uq_evaluation_packages_id_submission_id")
+        ),
+        sa.UniqueConstraint(
+            "submission_id",
+            "package_hash",
+            name=op.f("uq_evaluation_packages_submission_id_package_hash"),
+        ),
+    )
+    op.create_index(
+        op.f("ix_evaluation_packages_rubric_id"), "evaluation_packages", ["rubric_id"], unique=False
     )
     op.create_table(
         "submission_files",
@@ -459,6 +676,9 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
+            "sha256 ~ '^[0-9a-f]{64}$'", name=op.f("ck_submission_files_sha256_format")
+        ),
+        sa.CheckConstraint(
             "size_bytes > 0 AND size_bytes <= 10485760", name=op.f("ck_submission_files_size_limit")
         ),
         sa.ForeignKeyConstraint(
@@ -467,6 +687,12 @@ def upgrade() -> None:
             name=op.f("fk_submission_files_submission_id_submissions"),
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_submission_files")),
+    )
+    op.create_index(
+        op.f("ix_submission_files_submission_id"),
+        "submission_files",
+        ["submission_id"],
+        unique=False,
     )
     op.create_table(
         "evaluation_jobs",
@@ -494,10 +720,17 @@ def upgrade() -> None:
             "state IN ('PENDING', 'A_DONE', 'A_FAILED', 'B_DONE', 'B_FAILED', 'VERIFIED', 'AUTO_FINALIZED', 'SENT_FOR_REVIEW', 'FINALIZED')",
             name=op.f("ck_evaluation_jobs_state_valid"),
         ),
+        sa.CheckConstraint(
+            "(locked_by IS NULL) = (locked_until IS NULL)",
+            name=op.f("ck_evaluation_jobs_lease_has_owner"),
+        ),
+        sa.CheckConstraint(
+            "recoveries >= 0", name=op.f("ck_evaluation_jobs_recoveries_not_negative")
+        ),
         sa.ForeignKeyConstraint(
-            ["package_id"],
-            ["evaluation_packages.id"],
-            name=op.f("fk_evaluation_jobs_package_id_evaluation_packages"),
+            ["package_id", "submission_id"],
+            ["evaluation_packages.id", "evaluation_packages.submission_id"],
+            name=op.f("fk_evaluation_jobs_package_id_submission_id_evaluation_packages"),
         ),
         sa.ForeignKeyConstraint(
             ["submission_id"],
@@ -506,6 +739,19 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_evaluation_jobs")),
         sa.UniqueConstraint("idempotency_key", name=op.f("uq_evaluation_jobs_idempotency_key")),
+    )
+    op.create_index(
+        "ix_evaluation_jobs_claim",
+        "evaluation_jobs",
+        ["created_at", "id"],
+        unique=False,
+        postgresql_where=sa.text("state = 'PENDING'"),
+    )
+    op.create_index(
+        op.f("ix_evaluation_jobs_package_id"), "evaluation_jobs", ["package_id"], unique=False
+    )
+    op.create_index(
+        op.f("ix_evaluation_jobs_submission_id"), "evaluation_jobs", ["submission_id"], unique=False
     )
     op.create_table(
         "evaluations",
@@ -520,10 +766,8 @@ def upgrade() -> None:
         sa.Column("outcome", sa.Text(), nullable=False),
         sa.Column("validation_status", sa.Text(), nullable=True),
         sa.Column("failure_kind", sa.Text(), nullable=True),
-        sa.Column("raw_output", sa.Text(), nullable=True),
-        sa.Column(
-            "attempts", postgresql.JSONB(astext_type=sa.Text()), server_default="[]", nullable=False
-        ),
+        sa.Column("raw_output", sa.JSON(none_as_null=True), nullable=True),
+        sa.Column("attempts", sa.JSON(), server_default="[]", nullable=False),
         sa.Column("reported_total", sa.Numeric(), nullable=True),
         sa.Column("server_total", sa.Numeric(), nullable=True),
         sa.Column("suspected_injection", sa.Boolean(), server_default="false", nullable=False),
@@ -533,10 +777,30 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
+        sa.CheckConstraint(
+            "(outcome = 'COMPLETED') = (validation_status IS NOT NULL) AND (outcome = 'COMPLETED') = (raw_output IS NOT NULL) AND (outcome = 'FAILED') = (failure_kind IS NOT NULL)",
+            name=op.f("ck_evaluations_outcome_shape"),
+        ),
+        sa.CheckConstraint(
+            "coalesce(validation_status = 'VALID', false) = (server_total IS NOT NULL) AND coalesce(validation_status = 'VALID', false) = (reported_total IS NOT NULL)",
+            name=op.f("ck_evaluations_totals_only_when_valid"),
+        ),
         sa.CheckConstraint("evaluator IN ('A', 'B')", name=op.f("ck_evaluations_evaluator_valid")),
+        sa.CheckConstraint(
+            "failure_kind IN ('TIMEOUT', 'RATE_LIMITED', 'TRANSPORT', 'PROVIDER_ERROR', 'CLIENT_ERROR', 'RECOVERY_EXHAUSTED')",
+            name=op.f("ck_evaluations_failure_kind_valid"),
+        ),
         sa.CheckConstraint(
             "outcome IN ('COMPLETED', 'FAILED', 'MISSING')",
             name=op.f("ck_evaluations_outcome_valid"),
+        ),
+        sa.CheckConstraint(
+            "validation_status IN ('VALID', 'INVALID')",
+            name=op.f("ck_evaluations_validation_status_valid"),
+        ),
+        sa.CheckConstraint(
+            "server_total BETWEEN 0 AND 100 AND reported_total BETWEEN 0 AND 100",
+            name=op.f("ck_evaluations_total_range"),
         ),
         sa.ForeignKeyConstraint(
             ["job_id"], ["evaluation_jobs.id"], name=op.f("fk_evaluations_job_id_evaluation_jobs")
@@ -549,7 +813,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
         sa.Column("job_id", sa.Uuid(), nullable=False),
         sa.Column("judge_id", sa.Uuid(), nullable=False),
-        sa.Column("final_score", sa.Numeric(precision=5, scale=1), nullable=True),
+        sa.Column("final_score", sa.Numeric(), nullable=True),
         sa.Column("criterion_scores", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column("justification", sa.Text(), nullable=False),
         sa.Column("student_comment", sa.Text(), nullable=True),
@@ -561,8 +825,15 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
-            "char_length(justification) >= 30",
+            "char_length(btrim(justification, E' \\t\\r\\n')) >= 30",
             name=op.f("ck_manual_reviews_justification_min_length"),
+        ),
+        sa.CheckConstraint(
+            "final_score = round(final_score, 1)",
+            name=op.f("ck_manual_reviews_final_score_one_decimal"),
+        ),
+        sa.CheckConstraint(
+            "final_score BETWEEN 0 AND 100", name=op.f("ck_manual_reviews_final_score_range")
         ),
         sa.ForeignKeyConstraint(
             ["job_id"],
@@ -574,6 +845,9 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_manual_reviews")),
         sa.UniqueConstraint("job_id", name=op.f("uq_manual_reviews_job_id")),
+    )
+    op.create_index(
+        op.f("ix_manual_reviews_judge_id"), "manual_reviews", ["judge_id"], unique=False
     )
     op.create_table(
         "review_assignments",
@@ -603,6 +877,18 @@ def upgrade() -> None:
             "job_id", "judge_id", name=op.f("uq_review_assignments_job_id_judge_id")
         ),
     )
+    op.create_index(
+        op.f("ix_review_assignments_assigned_by"),
+        "review_assignments",
+        ["assigned_by"],
+        unique=False,
+    )
+    op.create_index(
+        op.f("ix_review_assignments_judge_id_job_id"),
+        "review_assignments",
+        ["judge_id", "job_id"],
+        unique=False,
+    )
     op.create_table(
         "spot_checks",
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
@@ -618,6 +904,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("checked_at", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint("share > 0 AND share <= 1", name=op.f("ck_spot_checks_share_range")),
         sa.ForeignKeyConstraint(
             ["checked_by"], ["users.id"], name=op.f("fk_spot_checks_checked_by_users")
         ),
@@ -626,6 +913,8 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_spot_checks")),
     )
+    op.create_index(op.f("ix_spot_checks_checked_by"), "spot_checks", ["checked_by"], unique=False)
+    op.create_index(op.f("ix_spot_checks_job_id"), "spot_checks", ["job_id"], unique=False)
     op.create_table(
         "verification_results",
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
@@ -636,7 +925,7 @@ def upgrade() -> None:
         sa.Column("sb", sa.Numeric(), nullable=True),
         sa.Column("d", sa.Numeric(), nullable=True),
         sa.Column("gap_limit", sa.Numeric(), nullable=False),
-        sa.Column("final_score", sa.Numeric(precision=5, scale=1), nullable=True),
+        sa.Column("final_score", sa.Numeric(), nullable=True),
         sa.Column("method", sa.Text(), nullable=True),
         sa.Column(
             "created_at",
@@ -649,8 +938,29 @@ def upgrade() -> None:
             name=op.f("ck_verification_results_score_only_when_auto"),
         ),
         sa.CheckConstraint(
+            "decision <> 'AUTO_FINALIZED' OR (d IS NOT NULL AND d <= 5.00 AND method IS NOT NULL AND method = 'MEAN_OF_TWO')",
+            name=op.f("ck_verification_results_auto_within_threshold"),
+        ),
+        sa.CheckConstraint(
             "decision IN ('AUTO_FINALIZED', 'MANUAL_REVIEW')",
             name=op.f("ck_verification_results_decision_valid"),
+        ),
+        sa.CheckConstraint(
+            "d = abs(sa - sb)", name=op.f("ck_verification_results_d_is_the_difference")
+        ),
+        sa.CheckConstraint(
+            "final_score = round(final_score, 1)",
+            name=op.f("ck_verification_results_final_score_one_decimal"),
+        ),
+        sa.CheckConstraint(
+            "final_score BETWEEN 0 AND 100", name=op.f("ck_verification_results_final_score_range")
+        ),
+        sa.CheckConstraint(
+            "gap_limit > 0 AND gap_limit < 1", name=op.f("ck_verification_results_gap_limit_range")
+        ),
+        sa.CheckConstraint(
+            "sa BETWEEN 0 AND 100 AND sb BETWEEN 0 AND 100 AND d BETWEEN 0 AND 100",
+            name=op.f("ck_verification_results_score_range"),
         ),
         sa.ForeignKeyConstraint(
             ["job_id"],
@@ -670,12 +980,18 @@ def upgrade() -> None:
         sa.Column("insufficient_evidence_reason", sa.Text(), nullable=True),
         sa.Column("justification", sa.Text(), nullable=False),
         sa.Column("feedback", sa.Text(), nullable=False),
+        sa.CheckConstraint("score BETWEEN 0 AND 100", name=op.f("ck_criterion_scores_score_range")),
         sa.ForeignKeyConstraint(
             ["evaluation_id"],
             ["evaluations.id"],
             name=op.f("fk_criterion_scores_evaluation_id_evaluations"),
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_criterion_scores")),
+        sa.UniqueConstraint(
+            "evaluation_id",
+            "criterion_id",
+            name=op.f("uq_criterion_scores_evaluation_id_criterion_id"),
+        ),
     )
     op.create_table(
         "evidence_references",
@@ -688,154 +1004,75 @@ def upgrade() -> None:
             name=op.f("fk_evidence_references_criterion_score_id_criterion_scores"),
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_evidence_references")),
+        sa.UniqueConstraint(
+            "criterion_score_id",
+            "unit_id",
+            name=op.f("uq_evidence_references_criterion_score_id_unit_id"),
+        ),
     )
-    op.create_index(
-        op.f("ix_config_changes_changed_by"), "config_changes", ["changed_by"], unique=False
-    )
-    op.create_index(op.f("ix_hackathons_owner_id"), "hackathons", ["owner_id"], unique=False)
-    op.create_index(
-        op.f("ix_notification_outbox_recipient_id"),
-        "notification_outbox",
-        ["recipient_id"],
-        unique=False,
-    )
-    op.create_index(op.f("ix_user_roles_granted_by"), "user_roles", ["granted_by"], unique=False)
-    op.create_index(
-        op.f("ix_benchmark_runs_accepted_by"), "benchmark_runs", ["accepted_by"], unique=False
-    )
-    op.create_index(
-        op.f("ix_benchmark_runs_hackathon_id"), "benchmark_runs", ["hackathon_id"], unique=False
-    )
-    op.create_index(op.f("ix_rubrics_approved_by"), "rubrics", ["approved_by"], unique=False)
-    op.create_index(op.f("ix_rubrics_hackathon_id"), "rubrics", ["hackathon_id"], unique=False)
-    op.create_index(op.f("ix_teams_created_by"), "teams", ["created_by"], unique=False)
-    op.create_index(op.f("ix_teams_hackathon_id"), "teams", ["hackathon_id"], unique=False)
-    op.create_index(
-        op.f("ix_rubric_criteria_rubric_id"), "rubric_criteria", ["rubric_id"], unique=False
-    )
-    op.create_index(
-        op.f("ix_submissions_hackathon_id"), "submissions", ["hackathon_id"], unique=False
-    )
-    op.create_index(op.f("ix_team_members_user_id"), "team_members", ["user_id"], unique=False)
-    op.create_index(
-        op.f("ix_corrections_corrected_by"), "corrections", ["corrected_by"], unique=False
-    )
-    op.create_index(
-        op.f("ix_corrections_submission_id"), "corrections", ["submission_id"], unique=False
-    )
-    op.create_index(
-        op.f("ix_evaluation_packages_rubric_id"), "evaluation_packages", ["rubric_id"], unique=False
-    )
-    op.create_index(
-        op.f("ix_evaluation_packages_submission_id"),
-        "evaluation_packages",
-        ["submission_id"],
-        unique=False,
-    )
-    op.create_index(
-        op.f("ix_submission_files_submission_id"),
-        "submission_files",
-        ["submission_id"],
-        unique=False,
-    )
-    op.create_index(
-        op.f("ix_evaluation_jobs_package_id"), "evaluation_jobs", ["package_id"], unique=False
-    )
-    op.create_index(
-        op.f("ix_evaluation_jobs_state_locked_until"),
-        "evaluation_jobs",
-        ["state", "locked_until"],
-        unique=False,
-    )
-    op.create_index(
-        op.f("ix_evaluation_jobs_submission_id"), "evaluation_jobs", ["submission_id"], unique=False
-    )
-    op.create_index(op.f("ix_evaluations_job_id"), "evaluations", ["job_id"], unique=False)
-    op.create_index(
-        op.f("ix_manual_reviews_judge_id"), "manual_reviews", ["judge_id"], unique=False
-    )
-    op.create_index(
-        op.f("ix_review_assignments_assigned_by"),
-        "review_assignments",
-        ["assigned_by"],
-        unique=False,
-    )
-    op.create_index(
-        op.f("ix_review_assignments_job_id"), "review_assignments", ["job_id"], unique=False
-    )
-    op.create_index(
-        op.f("ix_review_assignments_judge_id"), "review_assignments", ["judge_id"], unique=False
-    )
-    op.create_index(op.f("ix_spot_checks_checked_by"), "spot_checks", ["checked_by"], unique=False)
-    op.create_index(op.f("ix_spot_checks_job_id"), "spot_checks", ["job_id"], unique=False)
-    op.create_index(
-        op.f("ix_criterion_scores_evaluation_id"),
-        "criterion_scores",
-        ["evaluation_id"],
-        unique=False,
-    )
-    op.create_index(
-        op.f("ix_evidence_references_criterion_score_id"),
-        "evidence_references",
-        ["criterion_score_id"],
-        unique=False,
-    )
-
-    op.execute(FORBID_CHANGE)
-    for table in APPEND_ONLY:
-        op.execute(
-            f"CREATE TRIGGER {table}_append_only BEFORE UPDATE OR DELETE ON {table} "
-            "FOR EACH ROW EXECUTE FUNCTION forbid_change()"
-        )
-        op.execute(
-            f"CREATE TRIGGER {table}_no_truncate BEFORE TRUNCATE ON {table} "
-            "FOR EACH STATEMENT EXECUTE FUNCTION forbid_change()"
-        )
-    op.execute(GUARD_RUBRIC)
-    op.execute(
-        "CREATE TRIGGER rubrics_immutable_once_approved BEFORE UPDATE OR DELETE ON rubrics "
-        "FOR EACH ROW EXECUTE FUNCTION guard_rubric()"
-    )
-    op.execute(GUARD_RUBRIC_CRITERIA)
-    op.execute(
-        "CREATE TRIGGER rubric_criteria_immutable_once_approved "
-        "BEFORE INSERT OR UPDATE OR DELETE ON rubric_criteria "
-        "FOR EACH ROW EXECUTE FUNCTION guard_rubric_criteria()"
-    )
+    _create_triggers()
+    _set_access()
 
 
 def downgrade() -> None:
-    op.execute("DROP TRIGGER IF EXISTS rubric_criteria_immutable_once_approved ON rubric_criteria")
-    op.execute("DROP TRIGGER IF EXISTS rubrics_immutable_once_approved ON rubrics")
-    for table in APPEND_ONLY:
-        op.execute(f"DROP TRIGGER IF EXISTS {table}_no_truncate ON {table}")
-        op.execute(f"DROP TRIGGER IF EXISTS {table}_append_only ON {table}")
-
+    # Dropping a table also drops its triggers, policies and grants.
     op.drop_table("evidence_references")
     op.drop_table("criterion_scores")
     op.drop_table("verification_results")
+    op.drop_index(op.f("ix_spot_checks_job_id"), table_name="spot_checks")
+    op.drop_index(op.f("ix_spot_checks_checked_by"), table_name="spot_checks")
     op.drop_table("spot_checks")
+    op.drop_index(op.f("ix_review_assignments_judge_id_job_id"), table_name="review_assignments")
+    op.drop_index(op.f("ix_review_assignments_assigned_by"), table_name="review_assignments")
     op.drop_table("review_assignments")
+    op.drop_index(op.f("ix_manual_reviews_judge_id"), table_name="manual_reviews")
     op.drop_table("manual_reviews")
     op.drop_table("evaluations")
+    op.drop_index(op.f("ix_evaluation_jobs_submission_id"), table_name="evaluation_jobs")
+    op.drop_index(op.f("ix_evaluation_jobs_package_id"), table_name="evaluation_jobs")
+    op.drop_index(
+        "ix_evaluation_jobs_claim",
+        table_name="evaluation_jobs",
+        postgresql_where=sa.text("state = 'PENDING'"),
+    )
     op.drop_table("evaluation_jobs")
+    op.drop_index(op.f("ix_submission_files_submission_id"), table_name="submission_files")
     op.drop_table("submission_files")
+    op.drop_index(op.f("ix_evaluation_packages_rubric_id"), table_name="evaluation_packages")
     op.drop_table("evaluation_packages")
+    op.drop_index(op.f("ix_corrections_submission_id_corrected_at"), table_name="corrections")
+    op.drop_index(op.f("ix_corrections_corrected_by"), table_name="corrections")
     op.drop_table("corrections")
+    op.drop_index(op.f("ix_team_members_user_id_team_id"), table_name="team_members")
     op.drop_table("team_members")
+    op.drop_index(op.f("ix_submissions_hackathon_id_state"), table_name="submissions")
     op.drop_table("submissions")
     op.drop_table("rubric_criteria")
+    op.drop_index(op.f("ix_teams_created_by"), table_name="teams")
     op.drop_table("teams")
+    op.drop_index(op.f("ix_rubrics_approved_by"), table_name="rubrics")
     op.drop_table("rubrics")
+    op.drop_index(op.f("ix_benchmark_runs_hackathon_id"), table_name="benchmark_runs")
+    op.drop_index(op.f("ix_benchmark_runs_accepted_by"), table_name="benchmark_runs")
     op.drop_table("benchmark_runs")
+    op.drop_index(op.f("ix_user_roles_granted_by"), table_name="user_roles")
     op.drop_table("user_roles")
     op.drop_table("user_profiles")
+    op.drop_index(op.f("ix_notification_outbox_recipient_id"), table_name="notification_outbox")
+    op.drop_index(
+        "ix_notification_outbox_pending",
+        table_name="notification_outbox",
+        postgresql_where=sa.text("status = 'PENDING'"),
+    )
     op.drop_table("notification_outbox")
+    op.drop_index(op.f("ix_hackathons_owner_id"), table_name="hackathons")
     op.drop_table("hackathons")
+    op.drop_index(op.f("ix_config_changes_changed_by"), table_name="config_changes")
     op.drop_table("config_changes")
+    op.drop_index("uq_users_email_lower", table_name="users")
     op.drop_table("users")
     op.drop_table("audit_logs")
-
-    op.execute("DROP FUNCTION IF EXISTS guard_rubric_criteria()")
-    op.execute("DROP FUNCTION IF EXISTS guard_rubric()")
-    op.execute("DROP FUNCTION IF EXISTS forbid_change()")
+    for function in ("guard_audit_chain", "guard_rubric_criteria", "guard_rubric", "forbid_change"):
+        op.execute(f"DROP FUNCTION IF EXISTS {function}()")
+    # The role stays: other databases on this server may use it.
+    op.execute("REVOKE USAGE ON SCHEMA public FROM dual_lens_app")
