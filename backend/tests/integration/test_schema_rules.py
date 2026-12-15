@@ -7,6 +7,7 @@ key cannot get past the database. Finding IDs (C1, H1, ...) refer to docs/plans/
 import asyncio
 import uuid
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -20,9 +21,9 @@ from app.audit.chain import GENESIS_HASH, next_hash
 from app.audit.store import append_audit
 from app.db.jobs import claim_next_job, create_job
 from app.db.models import APP_ROLE, APPEND_ONLY, Base
-from tests.integration.test_jobs import LEASE, NOW
 from tests.support.builders import sample_package
 from tests.support.database import Seed, seed_package
+from tests.support.worker import NOW
 
 pytestmark = pytest.mark.integration
 LONG = "A synthetic justification that is long enough."
@@ -134,8 +135,10 @@ def supabase_like(test_database: URL, alembic_config: Config) -> Iterator[URL]:
         run(
             "CREATE ROLE anon NOLOGIN",
             "CREATE ROLE authenticated NOLOGIN",
-            "GRANT USAGE ON SCHEMA public TO anon, authenticated",
-            "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated",
+            "CREATE ROLE service_role NOLOGIN BYPASSRLS",
+            "GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role",
+            "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES "
+            "TO anon, authenticated, service_role",
         )
     )
     try:
@@ -144,9 +147,10 @@ def supabase_like(test_database: URL, alembic_config: Config) -> Iterator[URL]:
     finally:
         asyncio.run(
             run(
-                "DROP OWNED BY anon, authenticated",
+                "DROP OWNED BY anon, authenticated, service_role",
                 "DROP ROLE anon",
                 "DROP ROLE authenticated",
+                "DROP ROLE service_role",
             )
         )
 
@@ -154,7 +158,7 @@ def supabase_like(test_database: URL, alembic_config: Config) -> Iterator[URL]:
 async def test_c1_the_public_api_roles_can_do_nothing(supabase_like: URL) -> None:
     engine = create_async_engine(supabase_like)
     try:
-        for role in ("anon", "authenticated"):
+        for role in ("anon", "authenticated", "service_role"):
             with pytest.raises(DBAPIError, match="permission denied"):
                 await _run_as(
                     engine,
@@ -166,7 +170,7 @@ async def test_c1_the_public_api_roles_can_do_nothing(supabase_like: URL) -> Non
             reachable = await connection.scalars(
                 text(
                     "SELECT r || ':' || tablename FROM pg_tables, "
-                    "unnest(ARRAY['anon', 'authenticated']) r WHERE schemaname = 'public' AND "
+                    "unnest(ARRAY['anon', 'authenticated', 'service_role']) r WHERE schemaname = 'public' AND "
                     "has_table_privilege(r, 'public.' || tablename, "
                     "'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')"
                 )
@@ -212,7 +216,9 @@ async def test_h1_the_app_role_can_do_its_own_work(engine: AsyncEngine) -> None:
             package_id=seed.package,
             idempotency_key="job:k1",
         )
-        claimed = await claim_next_job(connection, worker_id="w1", now=NOW, lease=LEASE)
+        claimed = await claim_next_job(
+            connection, worker_id="w1", now=NOW, lease=timedelta(minutes=5)
+        )
         assert claimed is not None
         assert claimed.id == job
         await _audit(connection)
@@ -230,13 +236,22 @@ async def test_h1_triggers_also_fire_in_replica_mode(engine: AsyncEngine) -> Non
 
 
 # ---------------------------------------------------------------- H2, H3: approved rubrics
-async def _criterion(engine: AsyncEngine, rubric: uuid.UUID, name: str = "C1") -> None:
+async def _criterion(
+    engine: AsyncEngine,
+    rubric: uuid.UUID,
+    name: str = "C1",
+    *,
+    marks: str = "100",
+    position: int = 1,
+) -> None:
     await _run(
         engine,
         "INSERT INTO rubric_criteria (rubric_id, criterion_id, name, max_marks, position) "
-        "VALUES (:r, :n, :n, 100, 1)",
+        "VALUES (:r, :n, :n, CAST(:m AS numeric), :p)",
         r=rubric,
         n=name,
+        m=marks,
+        p=position,
     )
 
 
@@ -264,13 +279,28 @@ async def test_h2_a_criterion_cannot_slip_in_while_the_rubric_is_being_approved(
     engine: AsyncEngine,
 ) -> None:
     seed = await _seed(engine)
+    await _criterion(engine, seed.rubric)
     async with engine.begin() as approving:
         await approving.execute(text(APPROVE), {"u": seed.user, "r": seed.rubric})
-        insert = asyncio.create_task(_criterion(engine, seed.rubric))
+        insert = asyncio.create_task(_criterion(engine, seed.rubric, "C2", position=2))
         done, _ = await asyncio.wait({insert}, timeout=0.5)
         assert not done, "the insert must wait for the approval to finish"
     with pytest.raises(DBAPIError, match="APPROVED rubric cannot be changed"):
         await insert
+
+
+@pytest.mark.parametrize("marks", [None, "99.99", "100"])
+async def test_a_rubric_is_approved_only_if_it_totals_exactly_100(
+    engine: AsyncEngine, marks: str | None
+) -> None:
+    seed = await _seed(engine)
+    if marks is not None:
+        await _criterion(engine, seed.rubric, marks=marks)
+    if marks == "100":
+        await _run(engine, APPROVE, u=seed.user, r=seed.rubric)
+        return
+    with pytest.raises(DBAPIError, match="not exactly 100"):
+        await _run(engine, APPROVE, u=seed.user, r=seed.rubric)
 
 
 @pytest.mark.parametrize("table", ["rubrics", "rubric_criteria"])
@@ -287,6 +317,7 @@ async def test_h3_an_approved_rubric_can_only_be_superseded(
     engine: AsyncEngine, change: str
 ) -> None:
     seed = await _seed(engine)
+    await _criterion(engine, seed.rubric)
     await _run(engine, APPROVE, u=seed.user, r=seed.rubric)
     with pytest.raises(DBAPIError, match="cannot be changed"):
         await _run(engine, f"UPDATE rubrics SET {change}")

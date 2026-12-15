@@ -1,7 +1,8 @@
 """Drawing and recording the spot-check sample of one hackathon (FR-13, TC-28).
 
-The sample is drawn once. Drawing again would let someone repeat the draw until it misses a job
-they would rather hide.
+The sample is drawn once, after every job has finished. Drawing again would let someone repeat
+the draw until it misses a job they would rather hide, and a job that finished later could never be
+drawn. The draw itself is recorded, so a draw that selected nothing also counts.
 """
 
 import random
@@ -9,7 +10,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.audit.store import append_audit
@@ -29,24 +30,33 @@ async def draw_spot_check(  # noqa: PLR0913 - ids, actor and time, all by keywor
     rng: random.Random | None = None,
 ) -> SpotCheckSample:
     """Choose a random share of the auto-finalized jobs and log the draw."""
-    await connection.execute(  # two draws at once must not both see "no sample yet"
-        select(hackathons.c.id).where(hackathons.c.id == hackathon_id).with_for_update()
+    this_hackathon = hackathons.c.id == hackathon_id
+    drawn_at = await connection.execute(  # the lock makes two draws at once wait for each other
+        select(hackathons.c.spot_check_drawn_at)
+        .where(this_hackathon)
+        .with_for_update(key_share=True)
     )
+    if drawn_at.scalar_one() is not None:
+        msg = "this hackathon's spot-check sample has already been drawn"
+        raise ValueError(msg)
     in_hackathon = (
         select(evaluation_jobs.c.id)
         .join(submissions, submissions.c.id == evaluation_jobs.c.submission_id)
         .where(submissions.c.hackathon_id == hackathon_id)
     )
-    drawn = await connection.scalar(
-        select(spot_checks.c.id).where(spot_checks.c.job_id.in_(in_hackathon)).limit(1)
+    running = await connection.scalar(
+        in_hackathon.where(evaluation_jobs.c.state == JobState.PENDING.value).limit(1)
     )
-    if drawn is not None:
-        msg = "this hackathon's spot-check sample has already been drawn"
+    if running is not None:
+        msg = "some submissions are still being evaluated"
         raise ValueError(msg)
     finalized = await connection.scalars(
         in_hackathon.where(evaluation_jobs.c.state == JobState.AUTO_FINALIZED.value)
     )
     sample = select_for_spot_check(sorted(str(job_id) for job_id in finalized), share, rng)
+    await connection.execute(
+        update(hackathons).where(this_hackathon).values(spot_check_drawn_at=now)
+    )
     if sample.selected:
         await connection.execute(
             insert(spot_checks),

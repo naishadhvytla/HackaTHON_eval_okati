@@ -157,6 +157,7 @@ hackathons = Table(
     Column("min_team_size", Integer, nullable=False, server_default="1"),
     Column("max_team_size", Integer, nullable=False, server_default="4"),
     Column("budget_cap", Numeric(14, 6)),
+    _ts("spot_check_drawn_at", nullable=True, now=False),  # drawn once (FR-13)
     _ts("created_at"),
     _ts("updated_at"),
     _enum("state", HackathonState),
@@ -278,7 +279,8 @@ evaluation_jobs = Table(
     "evaluation_jobs",
     m,
     _pk(),
-    _fk("submission_id", "submissions.id"),
+    # One evaluation per submission, ever: a second would be a second chance (BR-09).
+    Column("submission_id", Uuid, ForeignKey("submissions.id"), nullable=False, unique=True),
     Column("package_id", Uuid, nullable=False, index=True),
     Column("idempotency_key", Text, nullable=False, unique=True),
     Column("state", Text, nullable=False, server_default=JobState.PENDING.value),

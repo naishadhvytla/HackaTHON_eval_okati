@@ -1,6 +1,8 @@
 """Appending to, and checking, the stored audit chain (FR-18, TC-25, TC-26).
 
 ``append_audit`` must run inside the caller's transaction, the same one as the scoring action.
+It refuses a connection with no transaction, but only the caller can make sure that the action
+is in the same one.
 A transaction-scoped advisory lock serialises appends, so two writers can never fork the chain.
 If the append fails, the whole transaction rolls back, and so does the action (TC-25).
 """
@@ -84,3 +86,20 @@ async def verify_stored_chain(connection: AsyncConnection) -> ChainReport:
     )
     rows = [ChainedRow(r.sequence, r.event_json, r.previous_hash, r.row_hash) for r in result]
     return verify_chain(rows)
+
+
+async def finished_jobs_without_audit(connection: AsyncConnection) -> int:
+    """Count finished jobs with no "job.evaluated" event.
+
+    Each result is stored together with its event, so a missing one means the log was cut short.
+    The chain alone cannot show that: what is left is still a valid, shorter chain.
+    """
+    missing = await connection.execute(
+        text(
+            "SELECT count(*) FROM evaluation_jobs j WHERE j.state <> 'PENDING' AND NOT EXISTS ("
+            "SELECT 1 FROM audit_logs a WHERE a.event_json::jsonb ->> 'action' = 'job.evaluated' "
+            "AND a.event_json::jsonb ->> 'entity_id' = j.id::text)"
+        )
+    )
+    count: int = missing.scalar_one()
+    return count

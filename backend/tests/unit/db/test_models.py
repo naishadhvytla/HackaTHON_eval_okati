@@ -59,6 +59,8 @@ def test_every_srs_entity_and_extra_table_exists() -> None:
     ("table", "columns"),
     [
         ("evaluation_jobs", ("idempotency_key",)),
+        ("evaluation_jobs", ("submission_id",)),
+        ("spot_checks", ("job_id",)),
         ("evaluations", ("job_id", "evaluator")),
         ("submissions", ("team_id",)),
         ("team_members", ("hackathon_id", "user_id")),

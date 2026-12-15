@@ -1,6 +1,5 @@
 """Drawing the spot-check sample from stored results (FR-13, TC-28)."""
 
-import json
 from decimal import Decimal
 
 import pytest
@@ -9,9 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.review.spot_check import SpotCheckSample
 from app.review.spot_check_store import draw_spot_check
-from tests.integration.test_worker import NOW, at, config, ready, rows
 from tests.support.builders import A80, A82, B85, B85_01, raw_output
 from tests.support.database import Seed
+from tests.support.worker import NOW, at, config, events, ready, rows
 from worker.runner import process_next
 
 pytestmark = pytest.mark.integration
@@ -54,10 +53,8 @@ async def test_tc28_a_share_of_the_auto_finalized_jobs_is_drawn_and_logged(
     assert {(r["state"], r["share"], r["method"]) for r in stored} == {
         ("AUTO_FINALIZED", Decimal("0.5"), "secrets.SystemRandom")
     }
-    (event,) = await rows(
-        engine, "SELECT event_json FROM audit_logs WHERE event_json LIKE '%spot_check.drawn%'"
-    )
-    details = json.loads(event["event_json"])["details"]
+    (event,) = await events(engine, "spot_check.drawn")
+    details = event["details"]
     assert details == {
         "population": 4,
         "share": "0.5",
@@ -66,11 +63,24 @@ async def test_tc28_a_share_of_the_auto_finalized_jobs_is_drawn_and_logged(
     }
 
 
-async def test_the_sample_cannot_be_drawn_again_until_it_looks_better(engine: AsyncEngine) -> None:
-    seed = await _evaluated_hackathon(engine, agreeing=1)
+@pytest.mark.parametrize("agreeing", [0, 1])
+async def test_the_sample_is_drawn_only_once_even_if_it_was_empty(
+    engine: AsyncEngine, agreeing: int
+) -> None:
+    seed = await _evaluated_hackathon(engine, agreeing=agreeing)
     await _draw(engine, seed, "1")
     with pytest.raises(ValueError, match="already been drawn"):
         await _draw(engine, seed, "1")
+
+
+async def test_the_sample_waits_until_every_job_has_finished(engine: AsyncEngine) -> None:
+    # A job finalized after the only draw could never be checked.
+    seed = await _evaluated_hackathon(engine, agreeing=1)
+    await ready(engine, like=seed)
+    with pytest.raises(ValueError, match="still being evaluated"):
+        await _draw(engine, seed, "1")
+    await process_next(engine, config(raw_output(A82), raw_output(B85)), clock=at(NOW))
+    assert (await _draw(engine, seed, "1")).population == 2
 
 
 async def test_a_hackathon_with_nothing_auto_finalized_has_an_empty_sample(

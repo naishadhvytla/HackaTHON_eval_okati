@@ -3,6 +3,10 @@
 Everything happens in the caller's transaction: the job is created, the submission moves to
 UNDER_EVALUATION and the audit event is written. Starting the same evaluation again changes
 nothing and returns the existing job.
+
+Every check comes before the first write, so a refused start leaves nothing behind even if the
+caller catches the error and commits. The submission and the rubric stay locked until the
+transaction ends, so neither can change in between.
 """
 
 import uuid
@@ -12,7 +16,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.audit.store import append_audit
-from app.db.jobs import create_job
+from app.db.jobs import create_job, find_job
 from app.db.models import evaluation_packages, rubrics, submissions
 from app.domain.states import SUBMISSION, RubricState, SubmissionState
 from app.evaluation.idempotency import job_key
@@ -30,9 +34,13 @@ async def start_evaluation(  # noqa: PLR0913 - ids, actor and time, all by keywo
     now: datetime,
 ) -> tuple[uuid.UUID, bool]:
     """Return ``(job_id, created)``. The package must use the currently approved rubric."""
+    state = await connection.scalar(
+        select(submissions.c.state)
+        .where(submissions.c.id == submission_id)
+        .with_for_update(key_share=True)
+    )
     found = await connection.execute(
         select(
-            submissions.c.state,
             evaluation_packages.c.package_json,
             evaluation_packages.c.package_hash,
             evaluation_packages.c.prompt_version,
@@ -40,37 +48,33 @@ async def start_evaluation(  # noqa: PLR0913 - ids, actor and time, all by keywo
             rubrics.c.state.label("rubric_state"),
             rubrics.c.fingerprint,
         )
-        .select_from(evaluation_packages)
-        .join(submissions, submissions.c.id == evaluation_packages.c.submission_id)
         .join(rubrics, rubrics.c.id == evaluation_packages.c.rubric_id)
         .where(evaluation_packages.c.id == package_id)
-        .where(submissions.c.id == submission_id)
-        .with_for_update(of=submissions, key_share=True)
+        .where(evaluation_packages.c.submission_id == submission_id)
+        .with_for_update(of=rubrics, read=True)
     )
     row = found.one_or_none()
     if row is None:
         msg = "this submission has no such package"
         raise LookupError(msg)
-    job_id, created = await create_job(
-        connection,
-        submission_id=submission_id,
-        package_id=package_id,
-        idempotency_key=job_key(
-            submission_id=str(submission_id),
-            package_hash=row.package_hash,
-            rubric_version=row.version,
-            prompt_version=row.prompt_version,
-        ),
+    key = job_key(
+        submission_id=str(submission_id),
+        package_hash=row.package_hash,
+        rubric_version=row.version,
+        prompt_version=row.prompt_version,
     )
-    if not created:
-        return job_id, False
+    existing = await find_job(connection, key)
+    if existing is not None:
+        return existing, False
 
-    # A failed check rolls the new job back with the rest of the caller's transaction.
-    SUBMISSION.require(SubmissionState(row.state), SubmissionState.UNDER_EVALUATION)
+    SUBMISSION.require(SubmissionState(str(state)), SubmissionState.UNDER_EVALUATION)
     packaged = FrozenPackage.model_validate_json(row.package_json).rubric
     if row.rubric_state != RubricState.APPROVED or row.fingerprint != rubric_fingerprint(packaged):
         msg = "the package does not use the hackathon's approved rubric"
         raise ValueError(msg)
+    job_id, _ = await create_job(
+        connection, submission_id=submission_id, package_id=package_id, idempotency_key=key
+    )
     await connection.execute(
         update(submissions)
         .where(submissions.c.id == submission_id)

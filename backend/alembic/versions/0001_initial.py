@@ -8,9 +8,10 @@ The table and index operations were rendered from ``app.db.models`` with Alembic
 renderer, and an integration test compares the two on a real database. The SQL below is
 hand-written:
 - Append-only tables reject UPDATE, DELETE and TRUNCATE (FR-15, FR-18, NFR-12).
-- An approved rubric and its criteria cannot change, except to become SUPERSEDED (FR-03).
+- A rubric is approved only if it totals exactly 100 (BR-01). After that, the rubric and its
+  criteria cannot change, except to become SUPERSEDED (FR-03).
 - An audit row must continue the hash chain (FR-18).
-- Row-level security is on everywhere and Supabase's public API roles have no access.
+- Row-level security is on everywhere and Supabase's API roles have no access.
 - The application connects as a member of ``dual_lens_app``. That role does not own the tables, so
   it can neither disable a trigger nor change history. The owner still could, and the hash chain
   is what exposes that (TC-26).
@@ -69,17 +70,29 @@ END
 $$;
 """
 
-# Comparing whole rows means a column added later is protected without editing this function.
+# Comparing whole rows means a column added later is protected without editing this function. The
+# row is already locked here, so no criterion can change between the sum and the approval.
 GUARD_RUBRIC = """
 CREATE FUNCTION guard_rubric() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+    total numeric;
 BEGIN
     IF TG_OP = 'DELETE' THEN
         IF OLD.state = 'DRAFT' THEN
             RETURN OLD;
         END IF;
-    ELSIF (OLD.state = 'DRAFT' AND NEW.state IN ('DRAFT', 'APPROVED'))
-        OR (OLD.state = 'APPROVED' AND NEW.state = 'SUPERSEDED'
-            AND to_jsonb(NEW) - 'state' = to_jsonb(OLD) - 'state')
+    ELSIF OLD.state = 'DRAFT' AND NEW.state = 'DRAFT' THEN
+        RETURN NEW;
+    ELSIF OLD.state = 'DRAFT' AND NEW.state = 'APPROVED' THEN
+        SELECT COALESCE(sum(max_marks), 0) INTO total
+            FROM public.rubric_criteria WHERE rubric_id = OLD.id;
+        IF total <> 100 THEN
+            RAISE EXCEPTION 'rubric % totals % marks, not exactly 100', OLD.id, total
+                USING ERRCODE = 'restrict_violation';
+        END IF;
+        RETURN NEW;
+    ELSIF OLD.state = 'APPROVED' AND NEW.state = 'SUPERSEDED'
+        AND to_jsonb(NEW) - 'state' = to_jsonb(OLD) - 'state'
     THEN
         RETURN NEW;
     END IF;
@@ -148,14 +161,16 @@ END
 $$;
 """
 
-# Supabase grants its public API roles ALL on every new table in public. A plain Postgres does
-# not have these roles, hence the loop.
+# Supabase grants its API roles ALL on every new table in public. This application never uses
+# that API for tables, so no API role needs access. A plain Postgres has no such roles, hence
+# the loop.
 CLOSE_PUBLIC_API = """
 DO $$
 DECLARE
     api_role text;
 BEGIN
-    FOR api_role IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')
+    FOR api_role IN SELECT rolname FROM pg_roles
+        WHERE rolname IN ('anon', 'authenticated', 'service_role')
     LOOP
         EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %I', api_role);
         EXECUTE format(
@@ -275,6 +290,7 @@ def upgrade() -> None:
         sa.Column("min_team_size", sa.Integer(), server_default="1", nullable=False),
         sa.Column("max_team_size", sa.Integer(), server_default="4", nullable=False),
         sa.Column("budget_cap", sa.Numeric(precision=14, scale=6), nullable=True),
+        sa.Column("spot_check_drawn_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
@@ -743,6 +759,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_evaluation_jobs")),
         sa.UniqueConstraint("idempotency_key", name=op.f("uq_evaluation_jobs_idempotency_key")),
+        sa.UniqueConstraint("submission_id", name=op.f("uq_evaluation_jobs_submission_id")),
     )
     op.create_index(
         "ix_evaluation_jobs_claim",
@@ -753,9 +770,6 @@ def upgrade() -> None:
     )
     op.create_index(
         op.f("ix_evaluation_jobs_package_id"), "evaluation_jobs", ["package_id"], unique=False
-    )
-    op.create_index(
-        op.f("ix_evaluation_jobs_submission_id"), "evaluation_jobs", ["submission_id"], unique=False
     )
     op.create_table(
         "evaluations",
@@ -1032,7 +1046,6 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_manual_reviews_judge_id"), table_name="manual_reviews")
     op.drop_table("manual_reviews")
     op.drop_table("evaluations")
-    op.drop_index(op.f("ix_evaluation_jobs_submission_id"), table_name="evaluation_jobs")
     op.drop_index(op.f("ix_evaluation_jobs_package_id"), table_name="evaluation_jobs")
     op.drop_index(
         "ix_evaluation_jobs_claim",

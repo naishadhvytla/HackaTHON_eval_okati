@@ -5,32 +5,35 @@ Covers TC-08 (no duplicates), TC-16 (failures reach review), TC-25 (audit rollba
 """
 
 import asyncio
-import json
 import logging
 import uuid
-from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
 import pytest
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy import insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 import app.db.results
-from app.audit.store import verify_stored_chain
+from app.audit.store import append_audit, verify_stored_chain
 from app.config import ModelPrice
-from app.db.jobs import MAX_RECOVERIES, claim_next_job
-from app.db.results import LeaseLostError
-from app.domain.states import IllegalTransitionError
-from app.evaluation.adapters import CallResult, FixtureEvaluator, Scripted
+from app.db.jobs import (
+    MAX_RECOVERIES,
+    claim_next_job,
+    create_job,
+    database_time,
+    load_context,
+)
+from app.db.models import evaluation_packages
+from app.evaluation.adapters import CallResult, FixtureEvaluator
 from app.evaluation.budget import estimate_job_cost
-from app.evaluation.orchestrator import EvaluationPolicy
 from app.evaluation.prompts import PROMPT_VERSION, Message, prompt_length
 from app.evaluation.retry import RetryPolicy
 from app.evaluation.start import start_evaluation
-from app.package.hashing import package_hash
+from app.package.hashing import canonical_json, package_hash
 from app.verification.outcomes import FailureKind
 from tests.support.builders import (
     A80,
@@ -43,77 +46,25 @@ from tests.support.builders import (
     to_json,
 )
 from tests.support.database import Seed, seed_ready
+from tests.support.worker import (
+    FAST,
+    NOW,
+    PRICES,
+    Evaluator,
+    at,
+    calls,
+    change,
+    config,
+    events,
+    outcome,
+    ready,
+    rows,
+    start,
+)
 from worker.runner import WorkerConfig, lease_for, process_next, run_worker
 
 pytestmark = pytest.mark.integration
-NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
-FAST = EvaluationPolicy(retry=RetryPolicy(backoff_base_seconds=0, backoff_jitter_seconds=0))
-PRICES = {
-    "model-a": ModelPrice(input=Decimal(3), output=Decimal(15)),
-    "model-b": ModelPrice(input=Decimal(1), output=Decimal(4)),
-}
-
-
-def at(moment: datetime) -> Callable[[], datetime]:
-    return lambda: moment
-
-
-def config(a: Scripted, b: Scripted, *more_b: Scripted, **options: Any) -> WorkerConfig:
-    """Evaluator A repeats one response. B plays a script and repeats its last response."""
-    script_b = [b, *more_b]
-    defaults: dict[str, Any] = {"auto_finalization_enabled": True, "policy": FAST}
-    return WorkerConfig(
-        evaluators=(
-            FixtureEvaluator("model-a", [a] * 3),
-            FixtureEvaluator("model-b", script_b + [script_b[-1]] * 3),
-        ),
-        providers=("provider-a", "provider-b"),
-        **(defaults | options),
-    )
-
-
-def calls(worker: WorkerConfig) -> list[int]:
-    return [len(e.calls) for e in worker.evaluators if isinstance(e, FixtureEvaluator)]
-
-
-async def start(engine: AsyncEngine, seed: Seed) -> tuple[uuid.UUID, bool]:
-    async with engine.begin() as connection:
-        return await start_evaluation(
-            connection,
-            submission_id=seed.submission,
-            package_id=seed.package,
-            actor_id=str(seed.user),
-            actor_role="ORGANIZER",
-            now=NOW,
-        )
-
-
-async def ready(engine: AsyncEngine, *, like: Seed | None = None, **package: Any) -> Seed:
-    async with engine.begin() as connection:
-        seed = await seed_ready(connection, sample_package(**package), like=like)
-    await start(engine, seed)
-    return seed
-
-
-async def rows(engine: AsyncEngine, sql: str, **params: object) -> list[Mapping[str, Any]]:
-    async with engine.connect() as connection:
-        return [dict(r) for r in (await connection.execute(text(sql), params)).mappings()]
-
-
-async def change(engine: AsyncEngine, sql: str, **params: object) -> None:
-    async with engine.begin() as connection:
-        await connection.execute(text(sql), params)
-
-
-async def outcome(engine: AsyncEngine) -> tuple[str, str, list[str]]:
-    """(job state, submission state, reasons) of the only job."""
-    (row,) = await rows(
-        engine,
-        "SELECT j.state, s.state AS submission, v.reasons FROM evaluation_jobs j "
-        "JOIN submissions s ON s.id = j.submission_id "
-        "JOIN verification_results v ON v.job_id = j.id",
-    )
-    return row["state"], row["submission"], row["reasons"]
+LEASE = lease_for(FAST.retry)
 
 
 # ---------------------------------------------------------------- the normal path
@@ -165,19 +116,18 @@ async def test_every_criterion_and_reference_is_stored(engine: AsyncEngine) -> N
 async def test_the_audit_chain_tells_the_whole_story(engine: AsyncEngine) -> None:
     await ready(engine)
     await process_next(engine, config(raw_output(A82), raw_output(B85)), clock=at(NOW))
-    events = [
-        json.loads(r["event_json"])
-        for r in await rows(engine, "SELECT event_json FROM audit_logs ORDER BY sequence")
-    ]
-    assert [e["action"] for e in events] == [
+    story = await events(engine)
+    assert [e["action"] for e in story] == [
         "evaluation.started",
         "job.claimed",
+        "job.sent",
         "job.evaluated",
     ]
-    details = events[-1]["details"]
+    details = story[-1]["details"]
     assert details["path"] == ["A_DONE", "B_DONE", "VERIFIED", "AUTO_FINALIZED"]
     assert details["package_hash"] == package_hash(sample_package())
     assert details["final_score"] == "83.5"
+    assert details["submission_state"] == "AUTO_FINALIZED"
     async with engine.connect() as connection:
         assert (await verify_stored_chain(connection)).ok
 
@@ -185,7 +135,7 @@ async def test_the_audit_chain_tells_the_whole_story(engine: AsyncEngine) -> Non
 async def test_auto_finalization_is_off_by_default(engine: AsyncEngine) -> None:
     await ready(engine)
     worker = config(raw_output(A82), raw_output(B85))
-    default = WorkerConfig(evaluators=worker.evaluators, providers=worker.providers, policy=FAST)
+    default = WorkerConfig(evaluators=worker.evaluators, providers=worker.providers)
     await process_next(engine, default, clock=at(NOW))
     assert await outcome(engine) == (
         "SENT_FOR_REVIEW",
@@ -235,6 +185,26 @@ async def test_output_no_text_column_can_hold_is_still_kept_exactly(engine: Asyn
     )
     assert row["raw_output"] == hostile
     assert [a["raw_text"] for a in row["attempts"]] == [hostile] * 3
+
+
+async def test_a_hostile_reported_model_name_cannot_block_the_result(engine: AsyncEngine) -> None:
+    await ready(engine)
+    name = f"model{chr(0)}{chr(0xD800)}" + "x" * 5000
+    worker = config(
+        "",
+        "",
+        evaluators=(
+            Evaluator("model-a", raw_output(A82), reported_model=name),
+            Evaluator("model-b", raw_output(B85)),
+        ),
+    )
+    await process_next(engine, worker, clock=at(NOW))
+    (row,) = await rows(
+        engine, "SELECT model_reported, attempts FROM evaluations WHERE evaluator = 'A'"
+    )
+    assert row["model_reported"] == ("model??" + "x" * 5000)[:200]
+    assert row["attempts"][0]["reported_model"] == name
+    assert (await outcome(engine))[0] == "AUTO_FINALIZED"
 
 
 async def test_a_reported_total_within_the_tolerance_can_be_stored(engine: AsyncEngine) -> None:
@@ -297,21 +267,73 @@ async def test_tc16_an_evaluator_that_always_times_out_means_review(engine: Asyn
 
 
 # ---------------------------------------------------------------- starting an evaluation
-async def test_only_a_submitted_submission_can_be_evaluated(engine: AsyncEngine) -> None:
+async def _start_but_commit_after_an_error(engine: AsyncEngine, seed: Seed) -> None:
+    """A caller that turns the error into a reply and still commits its transaction."""
+    async with engine.begin() as connection:
+        with pytest.raises(ValueError, match=r"cannot move|approved rubric"):
+            await start_evaluation(
+                connection,
+                submission_id=seed.submission,
+                package_id=seed.package,
+                actor_id="u",
+                actor_role="ORGANIZER",
+                now=NOW,
+            )
+
+
+@pytest.mark.parametrize(
+    "before",
+    ["UPDATE submissions SET state = 'DRAFT'", "UPDATE rubrics SET state = 'SUPERSEDED'"],
+)
+async def test_a_refused_start_never_leaves_a_job_behind(engine: AsyncEngine, before: str) -> None:
+    """Only a SUBMITTED submission with the approved rubric can be evaluated."""
     async with engine.begin() as connection:
         seed = await seed_ready(connection, sample_package())
-    await change(engine, "UPDATE submissions SET state = 'DRAFT'")
-    with pytest.raises(IllegalTransitionError):
-        await start(engine, seed)
+    await change(engine, before)
+    await _start_but_commit_after_an_error(engine, seed)
     assert await rows(engine, "SELECT id FROM evaluation_jobs") == []
 
 
-async def test_a_package_must_use_the_approved_rubric(engine: AsyncEngine) -> None:
+async def _second_package(connection: AsyncConnection, seed: Seed) -> Seed:
+    package = sample_package(problem_statement="The same work, packaged differently.")
+    other = replace(seed, package=uuid.uuid4())
+    await connection.execute(
+        insert(evaluation_packages).values(
+            id=other.package,
+            submission_id=seed.submission,
+            rubric_id=seed.rubric,
+            package_hash=package_hash(package),
+            prompt_version=package.prompt_version,
+            package_json=canonical_json(package).decode("utf-8"),
+        )
+    )
+    return other
+
+
+async def test_two_starts_at_once_cannot_give_a_submission_two_evaluations(
+    engine: AsyncEngine,
+) -> None:
+    # A second package has another idempotency key, so the key alone would allow a second score.
     async with engine.begin() as connection:
         seed = await seed_ready(connection, sample_package())
-    await change(engine, "UPDATE rubrics SET state = 'SUPERSEDED'")
-    with pytest.raises(ValueError, match="approved rubric"):
-        await start(engine, seed)
+        other = await _second_package(connection, seed)
+    results = await asyncio.gather(
+        start(engine, seed), start(engine, other), return_exceptions=True
+    )
+    assert sorted(type(r).__name__ for r in results) == ["IllegalTransitionError", "tuple"]
+    assert len(await rows(engine, "SELECT id FROM evaluation_jobs")) == 1
+
+
+async def test_the_database_allows_one_job_per_submission(engine: AsyncEngine) -> None:
+    seed = await ready(engine)
+    with pytest.raises(IntegrityError, match="uq_evaluation_jobs_submission_id"):
+        async with engine.begin() as connection:
+            await create_job(
+                connection,
+                submission_id=seed.submission,
+                package_id=seed.package,
+                idempotency_key="another key",
+            )
 
 
 async def test_a_package_of_another_submission_is_refused(engine: AsyncEngine) -> None:
@@ -328,7 +350,10 @@ async def test_tc25_if_the_audit_write_fails_no_result_is_stored(
 ) -> None:
     await ready(engine)
 
+    attempts: list[int] = []
+
     async def broken(*_: object, **__: object) -> None:
+        attempts.append(1)
         msg = "audit storage failed"
         raise RuntimeError(msg)
 
@@ -347,17 +372,58 @@ async def test_tc25_if_the_audit_write_fails_no_result_is_stored(
         "job": "PENDING",
         "submission": "UNDER_EVALUATION",
     }
+    assert len(attempts) == 4  # the result three times, then the job without its result
+
+
+async def test_a_brief_database_problem_does_not_call_the_evaluators_again(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await ready(engine)
+    problems = [ConnectionError("connection lost"), ConnectionError("connection lost")]
+
+    async def flaky(*args: Any, **kwargs: Any) -> Any:
+        if problems:
+            raise problems.pop()
+        return await append_audit(*args, **kwargs)
+
+    monkeypatch.setattr(app.db.results, "append_audit", flaky)
+    worker = config(raw_output(A82), raw_output(B85))
+    await process_next(engine, worker, clock=at(NOW))
+    assert (await outcome(engine))[0] == "AUTO_FINALIZED"
+    assert calls(worker) == [1, 1]
+
+
+@pytest.mark.parametrize(
+    ("moved_to", "ends_as"),
+    [("UNSUPPORTED", "PENDING_HUMAN_REVIEW"), ("FINALIZED", "FINALIZED")],
+)
+async def test_a_result_that_can_never_be_stored_goes_to_review_and_is_not_rerun(
+    engine: AsyncEngine, moved_to: str, ends_as: str
+) -> None:
+    """Re-running it could turn a pair more than 5 marks apart into a closer one (BR-09)."""
+    await ready(engine)
+
+    async def move() -> None:
+        await change(engine, "UPDATE submissions SET state = :s", s=moved_to)
+
+    a = Evaluator("model-a", raw_output(A82), before=move)
+    worker = config("", "", evaluators=(a, Evaluator("model-b", raw_output(B85))))
+    assert await process_next(engine, worker, clock=at(NOW))
+    assert not await process_next(engine, worker, clock=at(NOW + timedelta(days=1)))
+    assert await outcome(engine) == ("SENT_FOR_REVIEW", ends_as, ["VERIFICATION_MISSING"])
+    assert len(a.calls) == 1
+    (event,) = await events(engine, "job.evaluated")
+    assert event["details"]["note"] == "the result could not be stored: IllegalTransitionError"
 
 
 # ---------------------------------------------------------------- NFR-04: crashes and leases
 async def test_a_crashed_workers_job_is_recovered(engine: AsyncEngine) -> None:
     await ready(engine)
-    lease = lease_for(FAST.retry)
     async with engine.begin() as connection:  # this worker stops right after claiming
-        assert await claim_next_job(connection, worker_id="crashed", now=NOW, lease=lease)
+        assert await claim_next_job(connection, worker_id="crashed", now=NOW, lease=LEASE)
     worker = config(raw_output(A82), raw_output(B85))
-    assert not await process_next(engine, worker, clock=at(NOW + lease))
-    assert await process_next(engine, worker, clock=at(NOW + lease + timedelta(seconds=1)))
+    assert not await process_next(engine, worker, clock=at(NOW + LEASE))
+    assert await process_next(engine, worker, clock=at(NOW + LEASE + timedelta(seconds=1)))
     (job,) = await rows(engine, "SELECT state, recoveries, locked_by FROM evaluation_jobs")
     assert job == {"state": "AUTO_FINALIZED", "recoveries": 1, "locked_by": None}
 
@@ -380,64 +446,93 @@ async def test_a_job_whose_worker_keeps_stopping_goes_to_review_unsent(
     assert calls(worker) == [0, 0]
 
 
-@dataclass
-class Interrupted:
-    """An evaluator during whose call another worker runs."""
-
-    engine: AsyncEngine
-    other: WorkerConfig
-    moment: datetime
-    model: str = "model-a"
-
-    async def call(self, messages: list[Message]) -> CallResult:
-        await process_next(self.engine, self.other, clock=at(self.moment))
-        return await FixtureEvaluator("model-a", [raw_output(A82)]).call(messages)
-
-
-async def test_a_worker_that_lost_its_lease_cannot_store_a_second_result(
-    engine: AsyncEngine,
+@pytest.mark.parametrize("new_worker_finishes", [True, False])
+async def test_a_worker_that_lost_its_lease_stores_nothing(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture, new_worker_finishes: bool
 ) -> None:
     await ready(engine)
+    later = NOW + LEASE + timedelta(seconds=1)
     winner = config(raw_output(A82), raw_output(B85))
-    later = NOW + lease_for(FAST.retry) + timedelta(seconds=1)
-    overtaken = config(raw_output(A82), raw_output(B85_01))
-    slow = replace(
-        overtaken, evaluators=(Interrupted(engine, winner, later), overtaken.evaluators[1])
+
+    async def take_over() -> None:
+        if new_worker_finishes:
+            await process_next(engine, winner, clock=at(later))
+            return
+        async with engine.begin() as connection:
+            assert await claim_next_job(connection, worker_id="new", now=later, lease=LEASE)
+
+    slow = config(
+        "",
+        "",
+        evaluators=(
+            Evaluator("model-a", raw_output(A80), before=take_over),
+            Evaluator("model-b", raw_output(B85_01)),
+        ),
     )
-    with pytest.raises(LeaseLostError):
-        await process_next(engine, slow, clock=at(NOW))
+    with caplog.at_level(logging.WARNING, logger="dual_lens"):
+        assert await process_next(engine, slow, clock=at(NOW))
+    assert "taken over" in caplog.text
+    (job,) = await rows(engine, "SELECT state, locked_by FROM evaluation_jobs")
     stored = await rows(engine, "SELECT sa, sb FROM verification_results")
-    assert stored == [{"sa": Decimal(82), "sb": Decimal(85)}]
-    assert len(await rows(engine, "SELECT id FROM evaluations")) == 2
+    if new_worker_finishes:
+        assert job == {"state": "AUTO_FINALIZED", "locked_by": None}
+        assert stored == [{"sa": Decimal(82), "sb": Decimal(85)}]
+    else:
+        assert job == {"state": "PENDING", "locked_by": "new"}
+        assert stored == []
 
 
-@dataclass
-class TakenOver:
-    """An evaluator during whose call another worker takes the job over, and is still running."""
-
-    engine: AsyncEngine
-    model: str = "model-a"
-
-    async def call(self, messages: list[Message]) -> CallResult:
-        lease = lease_for(FAST.retry)
-        async with self.engine.begin() as connection:
-            later = NOW + lease + timedelta(seconds=1)
-            assert await claim_next_job(connection, worker_id="new", now=later, lease=lease)
-        return await FixtureEvaluator("model-a", [raw_output(A82)]).call(messages)
+async def test_leases_use_the_databases_clock(engine: AsyncEngine) -> None:
+    async with engine.begin() as connection:
+        first = await database_time(connection)
+        second = await database_time(connection)
+    assert first.tzinfo is not None
+    assert first < second  # the real time, not the start of the transaction
 
 
-async def test_a_worker_that_lost_its_lease_stores_nothing_while_the_new_one_runs(
-    engine: AsyncEngine,
+async def test_a_job_that_cannot_be_prepared_does_not_block_the_queue(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    await ready(engine)
-    slow = config(raw_output(A82), raw_output(B85))
-    slow = replace(slow, evaluators=(TakenOver(engine), slow.evaluators[1]))
-    with pytest.raises(LeaseLostError):
-        await process_next(engine, slow, clock=at(NOW))
-    assert await rows(engine, "SELECT state, locked_by FROM evaluation_jobs") == [
-        {"state": "PENDING", "locked_by": "new"}
-    ]
-    assert await rows(engine, "SELECT id FROM evaluations") == []
+    first = await ready(engine)
+    await ready(engine, like=first)
+    lengths: list[int | Exception] = [1000, ZeroDivisionError("secret student text")]
+
+    def flaky(_: object) -> int:
+        length = lengths.pop()
+        if isinstance(length, Exception):
+            raise length
+        return length
+
+    monkeypatch.setattr("worker.runner.prompt_length", flaky)
+    worker = config(raw_output(A82), raw_output(B85))
+    assert await process_next(engine, worker, clock=at(NOW))
+    assert await process_next(engine, worker, clock=at(NOW))
+    finished = await rows(engine, "SELECT state FROM evaluation_jobs ORDER BY created_at")
+    assert [r["state"] for r in finished] == ["SENT_FOR_REVIEW", "AUTO_FINALIZED"]
+    notes = [e["details"]["note"] for e in await events(engine, "job.evaluated")]
+    assert notes == ["the job could not be prepared: ZeroDivisionError", ""]
+
+
+async def test_a_claim_survives_an_error_so_other_jobs_go_first(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    first = await ready(engine)
+    await ready(engine, like=first)
+
+    async def broken(*_: object) -> None:
+        raise ConnectionError
+
+    worker = config(raw_output(A82), raw_output(B85))
+    with monkeypatch.context() as patch:
+        patch.setattr("worker.runner.load_context", broken)
+        with pytest.raises(ConnectionError):
+            await process_next(engine, worker, clock=at(NOW))
+    (claimed,) = await rows(engine, "SELECT id FROM evaluation_jobs WHERE locked_by IS NOT NULL")
+    assert f"job {claimed['id']}" in caplog.text
+    assert await process_next(engine, worker, clock=at(NOW))
+    finished = await rows(engine, "SELECT id FROM evaluation_jobs WHERE state <> 'PENDING'")
+    assert claimed not in finished
+    assert len(finished) == 1
 
 
 def test_the_lease_outlasts_the_slowest_possible_evaluation() -> None:
@@ -469,6 +564,27 @@ async def test_the_budget_cap_is_checked_before_anything_is_sent(
     )
 
 
+async def test_a_second_job_waits_while_the_first_checks_the_budget(engine: AsyncEngine) -> None:
+    first = await ready(engine)
+    await ready(engine, like=first)
+
+    async def claim_and_load(connection: AsyncConnection, worker: str) -> None:
+        job = await claim_next_job(connection, worker_id=worker, now=NOW, lease=LEASE)
+        assert job is not None
+        await load_context(connection, job)
+
+    async def second_worker() -> None:
+        async with engine.begin() as connection:
+            await claim_and_load(connection, "second")
+
+    async with engine.begin() as connection:
+        await claim_and_load(connection, "first")
+        waiting = asyncio.create_task(second_worker())
+        done, _ = await asyncio.wait({waiting}, timeout=0.5)
+        assert not done
+    await waiting
+
+
 async def test_a_running_job_has_already_reserved_its_share_of_the_budget(
     engine: AsyncEngine,
 ) -> None:
@@ -483,8 +599,12 @@ async def test_a_running_job_has_already_reserved_its_share_of_the_budget(
     assert estimate is not None
     await change(engine, "UPDATE hackathons SET budget_cap = :c", c=estimate * Decimal("1.5"))
     second = config(raw_output(A82), raw_output(B85), prices=PRICES)
-    running = config(raw_output(A82), raw_output(B85), prices=PRICES)
-    running = replace(running, evaluators=(Interrupted(engine, second, NOW), running.evaluators[1]))
+
+    async def meanwhile() -> None:
+        await process_next(engine, second, clock=at(NOW))
+
+    a = Evaluator("model-a", raw_output(A82), before=meanwhile)
+    running = config("", "", evaluators=(a, Evaluator("model-b", raw_output(B85))), prices=PRICES)
     await process_next(engine, running, clock=at(NOW))
     assert calls(second) == [0, 0]
     stored = await rows(engine, "SELECT reasons FROM verification_results ORDER BY reasons::text")
@@ -493,10 +613,19 @@ async def test_a_running_job_has_already_reserved_its_share_of_the_budget(
 
 async def test_the_estimate_is_replaced_by_the_actual_cost(engine: AsyncEngine) -> None:
     await ready(engine)
-    worker = config(raw_output(A82), raw_output(B85), prices=PRICES)
+    worker = config(
+        "",
+        "",
+        evaluators=(
+            Evaluator("model-a", raw_output(A82), tokens=(1000, 100)),
+            Evaluator("model-b", raw_output(B85), tokens=(2000, 50)),
+        ),
+        prices=PRICES,
+    )
     await process_next(engine, worker, clock=at(NOW))
     (job,) = await rows(engine, "SELECT cost FROM evaluation_jobs")
-    assert job["cost"] == 0  # the scripted evaluators report zero tokens
+    # A: (1000 * 3 + 100 * 15) / 1e6 = 0.0045. B: (2000 * 1 + 50 * 4) / 1e6 = 0.0022.
+    assert job["cost"] == Decimal("0.0067")
 
 
 async def test_an_unsupported_submission_is_never_sent(engine: AsyncEngine) -> None:
@@ -518,26 +647,33 @@ async def test_a_package_frozen_for_another_prompt_version_is_not_sent(
     assert calls(worker) == [0, 0]
 
 
-@pytest.mark.parametrize("package_json", ["{}", None])
-async def test_a_package_that_cannot_be_trusted_is_not_sent(
-    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch, package_json: str | None
-) -> None:
-    """The stored text is either not a package, or a package with another hash."""
-    await ready(engine)
-    if package_json is None:
-        monkeypatch.setattr("worker.runner.package_hash", lambda _: "sha256:other")
-    else:
-        await change(engine, "ALTER TABLE evaluation_packages DISABLE TRIGGER USER")
-        await change(
-            engine,
-            "UPDATE evaluation_packages SET package_json = :p, "
-            "package_hash = 'sha256:' || encode(sha256(convert_to(:p, 'UTF8')), 'hex')",
-            p=package_json,
-        )
+async def _assert_not_sent(engine: AsyncEngine, note: str) -> None:
     worker = config(raw_output(A82), raw_output(B85))
     await process_next(engine, worker, clock=at(NOW))
     assert (await outcome(engine))[2] == ["VERIFICATION_MISSING"]
     assert calls(worker) == [0, 0]
+    (event,) = await events(engine, "job.evaluated")
+    assert event["details"]["note"] == note
+    assert await events(engine, "job.sent") == []
+
+
+async def test_a_stored_package_that_is_not_a_package_is_not_sent(engine: AsyncEngine) -> None:
+    await ready(engine)
+    await change(engine, "ALTER TABLE evaluation_packages DISABLE TRIGGER USER")
+    await change(
+        engine,
+        "UPDATE evaluation_packages SET package_json = '{}', "
+        "package_hash = 'sha256:' || encode(sha256(convert_to('{}', 'UTF8')), 'hex')",
+    )
+    await _assert_not_sent(engine, "the stored package cannot be read")
+
+
+async def test_a_stored_package_with_another_hash_is_not_sent(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await ready(engine)
+    monkeypatch.setattr("worker.runner.package_hash", lambda _: "sha256:other")
+    await _assert_not_sent(engine, "the stored package does not match its hash")
 
 
 async def test_an_unexpected_error_while_evaluating_means_review(
@@ -552,11 +688,8 @@ async def test_an_unexpected_error_while_evaluating_means_review(
     monkeypatch.setattr("worker.runner.evaluate", broken)
     await process_next(engine, config(raw_output(A82), raw_output(B85)), clock=at(NOW))
     assert (await outcome(engine))[2] == ["VERIFICATION_MISSING"]
-    (event,) = await rows(
-        engine, "SELECT event_json FROM audit_logs WHERE event_json LIKE '%job.evaluated%'"
-    )
-    assert "ZeroDivisionError" in event["event_json"]
-    assert "secret student text" not in event["event_json"]
+    (event,) = await events(engine, "job.evaluated")
+    assert event["details"]["note"] == "the evaluation failed: ZeroDivisionError"
 
 
 # ---------------------------------------------------------------- NFR-02: the worker loop
@@ -592,13 +725,7 @@ async def test_concurrency_limit(engine: AsyncEngine) -> None:
     for _ in range(5):
         await ready(engine, like=first)
     a, b = Busy("model-a", raw_output(A82)), Busy("model-b", raw_output(B85))
-    worker = WorkerConfig(
-        evaluators=(a, b),
-        providers=("provider-a", "provider-b"),
-        policy=FAST,
-        concurrency=2,
-        poll_seconds=0.01,
-    )
+    worker = config("", "", evaluators=(a, b), concurrency=2)
     await _run_until_done(engine, worker, jobs=6)
     assert (a.most, b.most) == (2, 2)
 
@@ -616,7 +743,7 @@ async def test_one_failing_job_does_not_stop_the_worker_or_leak_text(
         return await real(*args, **kwargs)
 
     monkeypatch.setattr("worker.runner.process_next", flaky)
-    worker = config(raw_output(A82), raw_output(B85), concurrency=1, poll_seconds=0.01)
+    worker = config(raw_output(A82), raw_output(B85), concurrency=1)
     with caplog.at_level(logging.INFO, logger="dual_lens"):
         await _run_until_done(engine, worker, jobs=1)
     assert "ValueError" in caplog.text

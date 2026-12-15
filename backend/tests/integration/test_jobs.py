@@ -36,10 +36,10 @@ async def test_tc08_triggering_the_same_job_twice_creates_one_job(engine: AsyncE
 
 
 async def test_two_workers_never_claim_the_same_job(engine: AsyncEngine) -> None:
-    submission, package = await _package(engine)
-    async with engine.begin() as c:
-        await create_job(c, submission_id=submission, package_id=package, idempotency_key="job:k1")
-        await create_job(c, submission_id=submission, package_id=package, idempotency_key="job:k2")
+    for key in ("job:k1", "job:k2"):
+        submission, package = await _package(engine)
+        async with engine.begin() as c:
+            await create_job(c, submission_id=submission, package_id=package, idempotency_key=key)
 
     async def claim(worker: str) -> uuid.UUID | None:
         async with engine.begin() as c:

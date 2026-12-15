@@ -26,11 +26,25 @@ def _is_valid(run: EvaluatorRun) -> bool:
     return isinstance(run.outcome, Completed) and run.outcome.validation.is_valid
 
 
+# Stored names, written out so that renaming a class cannot change them.
+_OUTCOMES: Final[dict[type, str]] = {
+    Completed: "COMPLETED",
+    Failed: "FAILED",
+    Missing: "MISSING",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class EvaluatorName:
+    model: str
+    provider: str
+
+
 def run_summary(run: EvaluatorRun) -> dict[str, object]:
     """Outcome names only. Model text never enters the audit log."""
     outcome = run.outcome
     return {
-        "outcome": type(outcome).__name__.upper(),
+        "outcome": _OUTCOMES[type(outcome)],
         "status": outcome.validation.status.value if isinstance(outcome, Completed) else None,
         "failure": outcome.kind.value if isinstance(outcome, Failed) else None,
         "attempts": [attempt.outcome.value for attempt in run.attempts],

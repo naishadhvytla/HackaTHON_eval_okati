@@ -7,6 +7,8 @@ gets the existing job back and never creates a duplicate.
 ``SELECT ... FOR UPDATE SKIP LOCKED``, so concurrent workers never take the same job. Taking over
 an expired lease counts as a recovery. After ``MAX_RECOVERIES`` the worker stops trying and sends
 the job to review (RECOVERY_EXHAUSTED).
+
+Leases are timed by the database's clock, so workers with different clocks still agree.
 """
 
 import uuid
@@ -52,6 +54,17 @@ class JobContext:
     package_hash: str
     prompt_version: str
     rubric_version: str
+
+
+async def database_time(connection: AsyncConnection) -> datetime:
+    """The database's real time. ``now()`` would give the start of the transaction instead."""
+    moment: datetime = (await connection.execute(select(func.clock_timestamp()))).scalar_one()
+    return moment
+
+
+async def find_job(connection: AsyncConnection, idempotency_key: str) -> uuid.UUID | None:
+    found = await connection.execute(select(jobs.id).where(jobs.idempotency_key == idempotency_key))
+    return found.scalar_one_or_none()
 
 
 async def create_job(

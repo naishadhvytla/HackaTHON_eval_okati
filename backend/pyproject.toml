@@ -124,6 +124,8 @@ markers = [
 # ---------------------------------------------------------------- coverage
 [tool.coverage.run]
 branch = true
+# SQLAlchemy's async engine runs on greenlets; without this, lines after an await go unseen.
+concurrency = ["thread", "greenlet"]
 source = ["app", "worker"]
 
 [tool.coverage.report]

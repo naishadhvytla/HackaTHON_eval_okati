@@ -6,16 +6,19 @@ audit append, nothing is stored: the job stays PENDING and is recovered when its
 It stores a result only for the worker that still holds the lease. A worker that was too slow and
 lost its job gets ``LeaseLostError``, so a job never has two results.
 
+A job can always be sent for review, whatever has happened to its submission meanwhile.
+Otherwise a job whose submission had moved on could never finish.
+
 Raw outputs are stored exactly as received, valid or not (FR-09). Parsed scores are stored only
 for a VALID output, because an INVALID output's numbers cannot be trusted (DEC-44).
 """
 
 import uuid
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Final
 
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -32,7 +35,7 @@ from app.db.models import (
 )
 from app.domain.states import SUBMISSION, JobState, SubmissionState
 from app.evaluation.prompts import SCHEMA_VERSION
-from app.evaluation.results import JobResult, run_summary
+from app.evaluation.results import EvaluatorName, JobResult, run_summary
 from app.evaluation.retry import EvaluatorRun
 from app.evaluation.routing import Route
 from app.verification.decide import Decision
@@ -41,15 +44,11 @@ from app.verification.models import CriterionAssessment
 from app.verification.outcomes import Completed
 from app.verification.scoring import server_total
 
+MAX_MODEL_NAME_CHARS: Final = 200
+
 
 class LeaseLostError(RuntimeError):
     """Another worker took the job over, so this worker's result must not be stored."""
-
-
-@dataclass(frozen=True, slots=True)
-class EvaluatorName:
-    model: str
-    provider: str
 
 
 async def record_result(  # noqa: PLR0913 - one argument per fact about the finished job
@@ -68,7 +67,7 @@ async def record_result(  # noqa: PLR0913 - one argument per fact about the fini
     for slot, run, name in zip(("A", "B"), runs, evaluators, strict=True):
         await _insert_evaluation(connection, job, context, slot=slot, run=run, name=name)
     await _insert_decision(connection, job, result, gap_limit)
-    await _move_submission(connection, job, result.submission_state, now)
+    submission_state = await _move_submission(connection, job, result.submission_state, now)
     # Last, because its lock makes every other audited transaction wait.
     await append_audit(
         connection,
@@ -81,6 +80,7 @@ async def record_result(  # noqa: PLR0913 - one argument per fact about the fini
         details=result.audit_details()
         | {
             "submission_id": str(job.submission_id),
+            "submission_state": submission_state.value,
             "package_hash": context.package_hash,
             "prompt_version": context.prompt_version,
             "rubric_version": context.rubric_version,
@@ -138,6 +138,14 @@ def _validated(validation: OutputValidation) -> dict[str, Any]:
     return values
 
 
+def _model_name(reported: str | None) -> str | None:
+    """A gateway chooses this text, so make it storable. The exact text stays in ``attempts``."""
+    if reported is None:
+        return None
+    storable = reported.replace("\x00", "?").encode("utf-8", "replace").decode("utf-8")
+    return storable[:MAX_MODEL_NAME_CHARS]
+
+
 async def _insert_evaluation(  # noqa: PLR0913 - one argument per related row
     connection: AsyncConnection,
     job: ClaimedJob,
@@ -156,7 +164,7 @@ async def _insert_evaluation(  # noqa: PLR0913 - one argument per related row
             job_id=job.id,
             evaluator=slot,
             model_requested=name.model,
-            model_reported=run.attempts[-1].reported_model if run.attempts else None,
+            model_reported=_model_name(run.attempts[-1].reported_model) if run.attempts else None,
             provider=name.provider,
             prompt_version=context.prompt_version,
             schema_version=SCHEMA_VERSION,
@@ -218,15 +226,20 @@ async def _insert_decision(
 
 async def _move_submission(
     connection: AsyncConnection, job: ClaimedJob, target: SubmissionState, now: datetime
-) -> None:
-    current = await connection.execute(
+) -> SubmissionState:
+    """Move the submission and return its state. Only an automatic result insists on moving."""
+    found = await connection.execute(
         select(submissions.c.state)
         .where(submissions.c.id == job.submission_id)
         .with_for_update(key_share=True)
     )
-    SUBMISSION.require(SubmissionState(current.scalar_one()), target)
+    current = SubmissionState(found.scalar_one())
+    if target is SubmissionState.PENDING_HUMAN_REVIEW and not SUBMISSION.can(current, target):
+        return current
+    SUBMISSION.require(current, target)
     await connection.execute(
         update(submissions)
         .where(submissions.c.id == job.submission_id)
         .values(state=target.value, updated_at=now)
     )
+    return target

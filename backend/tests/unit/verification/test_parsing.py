@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.verification.parsing import ParseResult, parse_evaluator_output
+from app.verification.parsing import MAX_OUTPUT_CHARS, ParseResult, parse_evaluator_output
 from tests.support.builders import A82, output_dict, raw_output, to_json
 
 
@@ -151,3 +151,10 @@ def test_text_that_cannot_be_stored_fails_the_schema_gate(field: str, escape: st
 def test_a_complete_surrogate_pair_is_ordinary_text() -> None:
     raw = raw_output(A82).replace('"feedback": "', '"feedback": "\\ud83d\\ude00', 1)
     assert parse_evaluator_output(raw).ok
+
+
+def test_an_oversized_output_fails_the_schema_gate_without_being_parsed() -> None:
+    raw = raw_output(A82)
+    padded = raw + " " * (MAX_OUTPUT_CHARS - len(raw))
+    assert parse_evaluator_output(padded).ok
+    assert parse_evaluator_output(padded + " ").errors == ("output_too_large",)

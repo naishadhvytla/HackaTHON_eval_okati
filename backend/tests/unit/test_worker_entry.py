@@ -10,10 +10,10 @@ from pydantic import SecretStr
 
 from app import config as app_config
 from app.config import ConfigurationError, Settings
-from app.db.engine import build_engine
+from app.db.engine import build_engine, describe_error
 from scripts import audit_check
 from worker import __main__ as entry
-from worker.runner import WorkerConfig, describe_error
+from worker.runner import WorkerConfig
 
 PASSWORD = "not-a-real-password"  # noqa: S105 - a made-up value to look for in output
 URL = f"postgresql+asyncpg://user:{PASSWORD}@localhost:5432/example"
@@ -77,7 +77,7 @@ def _broken() -> Settings:
     raise ConfigurationError(msg)
 
 
-@pytest.mark.parametrize("main", [entry.main, audit_check.main])
+@pytest.mark.parametrize("main", [entry.main, lambda: audit_check.main([])])
 def test_bad_configuration_stops_the_start(
     main: Callable[[], int], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -94,9 +94,59 @@ def test_the_worker_refuses_to_run_on_fixtures(
     assert "EVALUATOR_MODE=live" in capsys.readouterr().out
 
 
-def test_the_worker_runs_with_the_configured_evaluators_and_stops_on_a_signal(
-    monkeypatch: pytest.MonkeyPatch,
+def _role_problem(monkeypatch: pytest.MonkeyPatch, problem: str | None) -> None:
+    async def role_problem(_: object) -> str | None:
+        return problem
+
+    monkeypatch.setattr("worker.__main__.role_problem", role_problem)
+
+
+@pytest.mark.parametrize(("app_env", "code"), [("production", 2), ("development", 0)])
+def test_production_refuses_a_database_login_that_could_rewrite_history(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, app_env: str, code: int
 ) -> None:
+    ran: list[bool] = []
+
+    async def fake_run(*_: object) -> None:
+        ran.append(True)
+
+    monkeypatch.setattr("worker.__main__.signal.signal", lambda *_: None)
+    monkeypatch.setattr("worker.__main__.run_worker", fake_run)
+    _role_problem(monkeypatch, "the database login is a superuser")
+    _use(monkeypatch, lambda: settings(**LIVE, app_env=app_env))
+    assert entry.main() == code
+    assert bool(ran) is (code == 0)
+    assert "the database login is a superuser" in caplog.text
+
+
+def test_the_worker_does_not_start_without_its_database(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def unreachable(_: object) -> str | None:
+        msg = "could not connect with " + PASSWORD
+        raise ConnectionRefusedError(msg)
+
+    monkeypatch.setattr("worker.__main__.signal.signal", lambda *_: None)
+    monkeypatch.setattr("worker.__main__.role_problem", unreachable)
+    _use(monkeypatch, lambda: settings(**LIVE))
+    assert entry.main() == 1
+    assert "cannot be reached: ConnectionRefusedError" in caplog.text
+    assert PASSWORD not in caplog.text
+
+
+class FakeEngine:
+    disposed = False
+
+    async def dispose(self) -> None:
+        self.disposed = True
+
+
+def test_the_worker_runs_with_the_configured_evaluators_and_stops_on_a_signal(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="dual_lens")  # also restores the level afterwards
+    engine = FakeEngine()
+    monkeypatch.setattr("worker.__main__.build_engine", lambda _: engine)
     handlers: dict[int, Callable[..., None]] = {}
     monkeypatch.setattr("worker.__main__.signal.signal", handlers.__setitem__)
     seen: list[WorkerConfig] = []
@@ -107,12 +157,12 @@ def test_the_worker_runs_with_the_configured_evaluators_and_stops_on_a_signal(
         await asyncio.wait_for(stop.wait(), timeout=5)
 
     monkeypatch.setattr("worker.__main__.run_worker", fake_run)
+    _role_problem(monkeypatch, None)
     _use(monkeypatch, lambda: settings(**LIVE, max_concurrent_evaluations=7))
-    previous = logging.getLogger().level
-    try:
-        assert entry.main() == 0
-    finally:
-        logging.getLogger().setLevel(previous)
+    assert entry.main() == 0
+    assert engine.disposed
+    assert logging.getLogger("dual_lens.worker").isEnabledFor(logging.INFO)
+    assert not logging.getLogger("httpx2").isEnabledFor(logging.INFO)  # it logs the gateway's URL
     (config,) = seen
     assert [e.model for e in config.evaluators] == ["a", "b"]
     assert config.providers == ("pa", "pb")
@@ -120,13 +170,44 @@ def test_the_worker_runs_with_the_configured_evaluators_and_stops_on_a_signal(
     assert config.auto_finalization_enabled is False
 
 
+@pytest.mark.parametrize(
+    ("arguments", "anchor"), [([], None), (["--anchor", "12:" + "a" * 64], (12, "a" * 64))]
+)
 def test_the_audit_check_reports_its_result(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    arguments: list[str],
+    anchor: tuple[int, str] | None,
 ) -> None:
-    async def broken_chain(_: object) -> tuple[int, str]:
+    seen: list[tuple[int, str] | None] = []
+
+    async def broken_chain(_: object, anchor: tuple[int, str] | None) -> tuple[int, str]:
+        seen.append(anchor)
         return 1, "AUDIT CHAIN BROKEN"
 
     monkeypatch.setattr(audit_check, "check", broken_chain)
     _use(monkeypatch, settings)
-    assert audit_check.main() == 1
+    assert audit_check.main(arguments) == 1
+    assert seen == [anchor]
     assert "AUDIT CHAIN BROKEN" in capsys.readouterr().out
+
+
+def test_an_unreachable_database_is_not_reported_as_tampering(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def unreachable(*_: object) -> tuple[int, str]:
+        msg = "could not connect with " + PASSWORD
+        raise ConnectionRefusedError(msg)
+
+    monkeypatch.setattr(audit_check, "check", unreachable)
+    _use(monkeypatch, settings)
+    assert audit_check.main([]) == 3
+    printed = capsys.readouterr().out
+    assert "could not be checked: ConnectionRefusedError" in printed
+    assert PASSWORD not in printed
+
+
+@pytest.mark.parametrize("anchor", ["12", "x:" + "a" * 64, "12:short"])
+def test_a_malformed_anchor_is_refused(anchor: str) -> None:
+    with pytest.raises(SystemExit):
+        audit_check.main(["--anchor", anchor])
