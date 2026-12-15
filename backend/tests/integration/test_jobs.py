@@ -1,41 +1,18 @@
-"""Job repository against a real Postgres 16 (TC-08, TC-16 lease recovery, ADR-0002).
-
-Run them explicitly with ``uv run pytest -m integration``. They need DATABASE_URL to point at a
-disposable database whose name contains "test" (see test_audit_and_jobs.py).
-"""
+"""Job repository against a real Postgres 16 (TC-08, TC-16 lease recovery, ADR-0002)."""
 
 import asyncio
-import os
 import uuid
-from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db.jobs import claim_next_job, create_job
 
 pytestmark = pytest.mark.integration
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 LEASE = timedelta(minutes=5)
-
-
-@pytest.fixture
-async def engine() -> AsyncIterator[AsyncEngine]:
-    url = os.environ.get("DATABASE_URL", "")
-    if "test" not in url.rsplit("/", 1)[-1]:
-        pytest.fail("integration tests need DATABASE_URL for a disposable database named *test*")
-    from alembic.config import Config  # noqa: PLC0415
-
-    from alembic import command  # noqa: PLC0415
-
-    config = Config("alembic.ini")
-    command.downgrade(config, "base")
-    command.upgrade(config, "head")
-    database = create_async_engine(url)
-    yield database
-    await database.dispose()
 
 
 async def _package(engine: AsyncEngine) -> tuple[uuid.UUID, uuid.UUID]:
