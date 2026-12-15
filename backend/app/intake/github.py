@@ -27,6 +27,7 @@ MAX_JSON_BYTES: Final = 8 * 1024 * 1024
 MAX_TREE_ENTRIES: Final = 2_000
 NOT_LISTED: Final = "(more files are not listed)"
 TIMEOUT_SECONDS: Final = 15.0
+TOTAL_SECONDS: Final = 90.0  # for all requests together
 
 _JSON: Final = "application/vnd.github+json"
 _RAW: Final = "application/vnd.github.raw+json"
@@ -196,9 +197,21 @@ def _understand[M: BaseModel](model: type[M], body: bytes) -> M:
 
 
 async def read_repository(
-    client: httpx.AsyncClient, ref: RepositoryRef, *, sleep: Sleep = asyncio.sleep
+    client: httpx.AsyncClient,
+    ref: RepositoryRef,
+    *,
+    sleep: Sleep = asyncio.sleep,
+    time_limit: float = TOTAL_SECONDS,
 ) -> Repository:
     """Read what can be read. The first problem met is reported, never raised."""
+    try:
+        async with asyncio.timeout(time_limit):
+            return await _read(client, ref, sleep)
+    except TimeoutError:
+        return Repository(problem="UNAVAILABLE")
+
+
+async def _read(client: httpx.AsyncClient, ref: RepositoryRef, sleep: Sleep) -> Repository:
     reader = _Reader(client, f"{API_URL}/repos/{ref.owner}/{ref.name}", sleep)
     try:
         branch = await reader.default_branch()

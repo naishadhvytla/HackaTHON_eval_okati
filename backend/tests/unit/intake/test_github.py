@@ -3,6 +3,7 @@
 A fake transport answers every request, so no test contacts GitHub.
 """
 
+import asyncio
 from typing import Any
 
 import httpx
@@ -252,3 +253,15 @@ async def test_a_long_file_list_is_cut_and_says_so(truncated: bool) -> None:
 async def test_a_malformed_file_list_is_a_problem_not_a_crash(body: object) -> None:
     result = await read(FakeGitHub(tree=httpx.Response(200, json=body)))
     assert result == Repository(readme="# Setup", problem="UNAVAILABLE")
+
+
+async def test_a_server_that_never_finishes_is_given_up() -> None:
+    # The limit for one request does not stop a server that keeps sending a few bytes.
+    async def never(_: httpx.Request) -> httpx.Response:
+        await asyncio.Event().wait()
+        raise AssertionError
+
+    async with github_client(None, transport=httpx.MockTransport(never)) as client:
+        async with asyncio.timeout(2):  # without the limit, this test fails instead of hanging
+            result = await read_repository(client, REF, time_limit=0.01)
+    assert result == Repository(problem="UNAVAILABLE")
