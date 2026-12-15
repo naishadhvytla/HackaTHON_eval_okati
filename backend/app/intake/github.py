@@ -104,10 +104,7 @@ def github_client(
 
 def _inside_api(location: str) -> str:
     """Refuse a redirect to any other host: it would receive the token."""
-    try:
-        url = httpx.URL(location)
-    except httpx.InvalidURL:
-        raise _ProblemError("UNAVAILABLE") from None
+    url = httpx.URL(location)
     if (url.scheme, url.host, url.port) != ("https", "api.github.com", None):
         raise _ProblemError("UNAVAILABLE")
     return str(url)
@@ -156,7 +153,7 @@ class _Reader:
                 status, body = await _fetch(
                     self.client, self.base + path, accept=accept, limit=limit
                 )
-            except httpx.HTTPError:
+            except (httpx.HTTPError, httpx.InvalidURL):
                 status, body = _SERVER_ERROR, b""
             if status == _OK:
                 return body
