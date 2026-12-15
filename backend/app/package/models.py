@@ -1,8 +1,8 @@
 """The frozen evaluation package format (FR-06, BR-02).
 
 Both evaluators receive the same package, byte for byte. The package contains no personal
-identifiers and no submission ID (SEC-13): jobs refer to a package by its hash. It is built
-in Phase 4; Phase 2 defines its format, so that prompts, hashing and tests can rely on it.
+identifiers and no submission ID (SEC-13): jobs refer to a package by its hash.
+``app.package.builder`` builds it.
 """
 
 from pathlib import Path
@@ -19,7 +19,9 @@ _SINGLE_LINE_PATTERN: Final = (
     "^[^" + "".join(chr(code) for code in (0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029)) + "]+$"
 )
 
-UnitKind = Literal["text", "hidden", "comment", "header", "footer", "notes", "readme", "file_tree"]
+UnitKind = Literal[
+    "form", "text", "hidden", "comment", "header", "footer", "notes", "readme", "file_tree"
+]
 
 
 class EvidenceUnit(BaseModel):
