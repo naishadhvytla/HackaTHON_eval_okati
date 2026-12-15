@@ -42,6 +42,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase
 
 from app.domain.states import HackathonState, JobState, RubricState, SubmissionState
+from app.intake.limits import MAX_FILE_BYTES
 from app.verification.decide import D_THRESHOLD, Decision
 from app.verification.gates import ValidationStatus
 from app.verification.outcomes import FailureKind
@@ -55,7 +56,6 @@ NAMING: Final = {
     "pk": "pk_%(table_name)s",
 }
 ROLES: Final = ("STUDENT", "ORGANIZER", "JUDGE", "ADMINISTRATOR")
-MAX_FILE_BYTES: Final = 10 * 1024 * 1024
 MIN_JUSTIFICATION_CHARS: Final = 30
 # The role the API and worker use. It is not the owner, so it cannot disable a trigger.
 APP_ROLE: Final = "dual_lens_app"
