@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     criterion_gap_limit: Decimal = DEFAULT_GAP_LIMIT
     spot_check_share: Decimal = Field(default=Decimal("0.10"), ge=0, le=1)
     max_package_chars: int = Field(default=120_000, ge=1_000)
+    # Optional. It only raises GitHub's limit of 60 requests an hour; it needs no permissions.
+    github_token: SecretStr | None = None
 
     @model_validator(mode="after")
     def _refuse_unsafe(self) -> Self:
