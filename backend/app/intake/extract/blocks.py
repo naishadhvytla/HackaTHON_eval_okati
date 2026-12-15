@@ -1,5 +1,6 @@
 """What the readers return: blocks of text with a location, or the reason a file is unreadable."""
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
@@ -55,6 +56,15 @@ class Extraction:
     @property
     def mostly_images(self) -> bool:
         return self.pages_without_text * 2 > self.pages
+
+
+def address(text: str, url: str) -> str:
+    """The web address behind a link, unless the text already shows it."""
+    if not url.startswith(("https://", "http://")) or not text.strip():
+        return ""
+    bare = re.escape(url.partition("://")[2].removeprefix("www.").rstrip("/"))
+    is_shown = re.search(rf"(?i)(?<![\w-])(?<!\w\.)(?:www\.)?{bare}/?(?![\w/?#&=%-])", text)
+    return "" if is_shown else f" ({url})"
 
 
 def tidy(lines: list[str]) -> str:

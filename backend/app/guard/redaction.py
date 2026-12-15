@@ -2,7 +2,9 @@
 
 Two kinds are replaced by a label such as ``[PERSON]``:
 - what we know about the team: names, team name, college and GitHub account;
-- what can be recognised by its form: email addresses, web addresses and phone numbers.
+- what can be recognised by its form: email addresses, phone numbers and links to profiles.
+
+Other links stay, so that references can be judged (``links``).
 
 Remaining risk, documented in DEC-17: a name nobody told us about, a nickname, a name of one or two
 letters, or one that the team disguised on purpose can stay.
@@ -14,11 +16,13 @@ values themselves are never returned, stored or shown in a ``repr``.
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Final
+from urllib.parse import quote
 
 from app.guard.cleaning import clean
+from app.guard.links import KEY, decoded, leads_to_a_person, read_link
 
 MIN_NAME_LETTERS: Final = 3
 
@@ -86,12 +90,16 @@ _PHONE: Final = (
 
 @dataclass(frozen=True, slots=True, repr=False)
 class Identity:
-    """What we know about one team. It has no ``repr``, so it cannot end up in a log."""
+    """What we know about one team. It has no ``repr``, so it cannot end up in a log.
+
+    ``sites`` are the web sites of their college (``links.college_sites``).
+    """
 
     people: tuple[str, ...] = ()
     teams: tuple[str, ...] = ()
     colleges: tuple[str, ...] = ()
     accounts: tuple[str, ...] = ()
+    sites: tuple[str, ...] = ()
 
 
 def _words(value: str) -> list[str]:
@@ -125,14 +133,33 @@ def _people(names: Iterable[str]) -> Iterator[str]:
             yield _phrase([word])
 
 
+def _sites(sites: Iterable[str]) -> Iterator[str]:
+    for site in sites:
+        yield rf"(?i:(?<![\w.@-])(?:[\w-]{{1,63}}\.){{0,4}}{re.escape(site)}(?![\w-]|\.\w))"
+
+
 def _longest_first(patterns: Iterable[str]) -> list[str]:
     return sorted(set(patterns), key=lambda pattern: (-len(pattern), pattern))
+
+
+def _combine(groups: Mapping[str, list[str]]) -> re.Pattern[str]:
+    return re.compile(
+        "|".join(
+            f"(?P<{label}>{'|'.join(patterns)})" for label, patterns in groups.items() if patterns
+        )
+    )
+
+
+def _encoded(url: str) -> str:
+    """Only what would end the link, or could not be seen, is written as ``%20`` again."""
+    return "".join(ch if ch.isprintable() and ch not in ' "<>%' else quote(ch) for ch in url)
 
 
 @dataclass(frozen=True, slots=True)
 class Redactor:
     identity: Identity
     _pattern: re.Pattern[str] = field(init=False, repr=False)
+    _inside_links: re.Pattern[str] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         known = self.identity
@@ -141,14 +168,13 @@ class Redactor:
             "URL": [_URL],
             "ACCOUNT": _longest_first(_phrases(known.accounts)),
             "TEAM": _longest_first(_phrases(known.teams)),
-            "COLLEGE": _longest_first(_phrases(known.colleges)),
+            "COLLEGE": _longest_first([*_phrases(known.colleges), *_sites(known.sites)]),
             "PERSON": _longest_first(_people(known.people)),
             "PHONE": [_PHONE],
         }
-        combined = "|".join(
-            f"(?P<{label}>{'|'.join(patterns)})" for label, patterns in groups.items() if patterns
-        )
-        object.__setattr__(self, "_pattern", re.compile(combined))
+        inside = {label: groups[label] for label in groups if label != "URL"} | {"KEY": [KEY]}
+        object.__setattr__(self, "_pattern", _combine(groups))
+        object.__setattr__(self, "_inside_links", _combine(inside))
 
     def redact(self, text: str) -> tuple[str, dict[str, int]]:
         """Return the text without identifiers, and how many of each kind were replaced."""
@@ -156,7 +182,23 @@ class Redactor:
 
         def replace(match: re.Match[str]) -> str:
             label = match.lastgroup or ""
+            return link(match[0]) if label == "URL" else removed(label)
+
+        def removed(label: str) -> str:
             counts[label] += 1
             return f"[{label}]"
+
+        def link(url: str) -> str:
+            found = read_link(url)
+            if found is None:
+                return removed("URL")
+            # A name can be written as asha%20rao, or in encoded full-width letters.
+            plain = clean(decoded(found.text)).text
+            if leads_to_a_person(plain):
+                return removed("PROFILE")
+            if found.is_on(self.identity.sites):
+                return removed("COLLEGE")
+            without = self._inside_links.sub(lambda m: removed(m.lastgroup or ""), plain)
+            return found.text if without == plain else _encoded(without)
 
         return self._pattern.sub(replace, text), dict(counts)

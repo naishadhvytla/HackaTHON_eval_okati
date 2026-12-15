@@ -167,3 +167,10 @@ def test_format_characters_away_from_brackets_are_kept() -> None:
     unit = sample_units()[0].model_copy(update={"text": text})
     user = _user(build_messages(sample_package(units=(unit, *sample_units()[1:])), new_boundary()))
     assert text in user
+
+
+def test_evaluators_are_told_that_they_cannot_open_links() -> None:
+    # They have no browsing, so they must not pretend to know what is behind an address.
+    assert PROMPT_VERSION == "dual-lens-eval-1.1"
+    assert "You cannot open links" in SYSTEM_PROMPT
+    assert "[PERSON]" in SYSTEM_PROMPT

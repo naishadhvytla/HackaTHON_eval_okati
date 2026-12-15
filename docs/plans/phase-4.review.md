@@ -29,3 +29,30 @@
 - **Not read:** pictures, alternative text, PDF attachments, slide masters, and text deleted with "track changes". None of it reaches the evaluators.
 - **A name disguised on purpose**, with look-alike letters or added accents, can stay in the text (DEC-17). A team that wants to reveal itself can always do so in plain words.
 - **Links inside an original Word file**, such as a remote template, are not removed. Ordinary files often have them. Judges should open originals in Protected View, and the judge guide will say so.
+
+## Slice 4.4 (GitHub evidence) and links in the evidence
+
+`security-reviewer` and `python-reviewer` read the link change (DEC-83) on 16 Dec 2026, before it was committed. The security review also covered the GitHub reader. Nothing was critical, and every fix started with a failing test. Sixteen protections were then broken on purpose, one at a time. Tests caught 15; the test for the GitHub time limit was too weak and was tightened.
+
+### Fixed
+
+| Found by | Severity | Finding | Fix |
+|---|---|---|---|
+| security | high | A profile was not recognised if its address was written oddly, as in `github.com\someone` or `github.com/./someone`. | Addresses are read the way a browser reads them. |
+| security | high | A name in percent-encoded full-width letters stayed in a link. | Links are decoded and cleaned like the text before names are looked for. |
+| security | medium | Webhook addresses, access tokens, links to shared documents and phone numbers stayed in links. | Long runs of mixed letters and digits become `[KEY]`; phone numbers are removed. |
+| security | medium | Several profile pages were not recognised, also inside addresses of web archives. | More sites and folders are known, and an address inside another address is checked too. |
+| Python | medium | Ordinary text such as `Fig.in/out` changed its case, and accents in a link were rewritten when a name was removed from it. | Links are kept as they were written. |
+| Python | medium | The address of a link was repeated if the text showed it without `https://`, and left out if the text showed a longer address. | The comparison ignores the start and the case, and stops at the end of the address. |
+| Python | medium | Older Word links put the address before the text, sometimes twice. | They are read like other links. |
+| security | low | A damaged link made a whole PDF unreadable. | The link is skipped. |
+| security | low | A GitHub server that answers very slowly could hold the reader for minutes. | 90 s for all requests together. |
+| own check | | YouTube links lost their video, and `ac.in` could count as the team's college. | A short ID stays; a site shared by many colleges is ignored. |
+
+### Accepted, with reasons
+
+- **Accounts nobody told us about** stay in addresses such as `github.com/account/project`. Removing every owner would also hide who made a library.
+- **Organisation pages** such as `github.com/tensorflow` are removed, because they cannot be told apart from a person's page. Links to a project stay.
+- **Hugging Face** addresses with one part stay, because older models are written that way (`huggingface.co/gpt2`).
+- **Search terms and the part after `#`** are dropped, although they sometimes help. They can hold tokens.
+- **Keys outside links**, for example in a README, are not removed. They were not removed before either.

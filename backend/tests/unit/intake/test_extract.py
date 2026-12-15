@@ -5,6 +5,9 @@ import io
 import pytest
 from docx.document import Document
 from docx.enum.style import WD_STYLE_TYPE
+from docx.opc.constants import RELATIONSHIP_TYPE
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from PIL import Image
 from pptx.presentation import Presentation
 from pptx.util import Pt
@@ -14,7 +17,7 @@ from pypdf.errors import DependencyError, LimitReachedError
 from app.intake.archive import MAX_PART_BYTES
 from app.intake.extract import Block, Unreadable, UnreadableFileError
 from app.intake.extract import extract as read_file
-from app.intake.extract.blocks import MAX_TEXT_CHARS
+from app.intake.extract.blocks import MAX_TEXT_CHARS, address
 from app.intake.extract.pdf import MAX_PAGES
 from app.intake.validate import FileKind
 from tests.support.files import (
@@ -200,6 +203,109 @@ def test_text_boxes_links_insertions_and_special_characters_are_read_once() -> N
     )
     expected = "Start\ttab\nline-end link inserted\nIn a box\nIn a control"
     assert texts(extract(FileKind.DOCX, _document(body))) == [expected]
+
+
+PAPER = "https://arxiv.org/abs/1706.03762"
+
+
+def _add_link(document: Document, text: str, url: str, *, hidden: bool = False) -> None:
+    """python-docx has no method for this, so the element is built by hand."""
+    link = OxmlElement("w:hyperlink")
+    link.set(
+        qn("r:id"), document.part.relate_to(url, RELATIONSHIP_TYPE.HYPERLINK, is_external=True)
+    )
+    document.paragraphs[-1]._p.append(link)
+    run = document.paragraphs[-1].add_run(text)
+    run.font.hidden = hidden
+    link.append(run._r)
+
+
+@pytest.mark.parametrize(
+    ("text", "url", "expected"),
+    [
+        ("this paper", PAPER, f"See this paper ({PAPER})"),
+        (PAPER, PAPER, f"See {PAPER}"),  # already visible
+        ("write to us", "mailto:a@b.test", "See write to us"),
+        ("my disk", "file:///C:/Users/someone/a.docx", "See my disk"),
+    ],
+)
+def test_the_address_behind_a_word_link_is_shown(text: str, url: str, expected: str) -> None:
+    def build(document: Document) -> None:
+        document.add_paragraph("See ")
+        _add_link(document, text, url)
+
+    assert texts(extract(FileKind.DOCX, docx_bytes(build))) == [expected]
+
+
+def test_the_address_behind_hidden_link_text_is_hidden_too() -> None:
+    def build(document: Document) -> None:
+        document.add_paragraph("Shown")
+        _add_link(document, "secret", PAPER, hidden=True)
+
+    blocks = extract(FileKind.DOCX, docx_bytes(build))
+    assert (texts(blocks), texts(blocks, "hidden")) == (["Shown"], [f"secret ({PAPER})"])
+
+
+def test_the_address_in_an_old_word_link_field_is_shown() -> None:
+    def mark(kind: str) -> str:
+        return f'<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>'
+
+    def field(text: str) -> str:
+        # Word often splits the instruction over several runs.
+        first, second = f' HYPERLINK "{PAPER}" '[:20], f' HYPERLINK "{PAPER}" '[20:]
+        instruction = "".join(
+            f'<w:r><w:instrText xml:space="preserve">{part}</w:instrText></w:r>'
+            for part in (first, second)
+        )
+        return mark("begin") + instruction + mark("separate") + run(text) + mark("end")
+
+    simple = f"<w:fldSimple w:instr='HYPERLINK \"{PAPER}\"'>{run('that one')}</w:fldSimple>"
+    page_number = mark("begin") + "<w:r><w:instrText>PAGE</w:instrText></w:r>"
+    page_number += mark("separate") + run("7") + mark("end")
+    unfinished = field("a long one").removesuffix(mark("end"))
+    body = "".join(
+        f"<w:p>{content}</w:p>"
+        for content in (field("this paper"), field(PAPER), simple, page_number, unfinished)
+    )
+    assert texts(extract(FileKind.DOCX, _document(body))) == [
+        f"this paper ({PAPER})\n{PAPER}\nthat one ({PAPER})\n7\na long one ({PAPER})"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "url", "shown"),
+    [
+        ("arxiv.org/abs/1", "https://arxiv.org/abs/1", True),
+        ("HTTPS://X.TEST", "https://x.test/", True),
+        ("See www.x.test/a.", "https://x.test/a", True),
+        ("https://x.test/a-b", "https://x.test/a", False),  # a longer address is another page
+        ("https://x.test/a/b", "https://x.test/a", False),
+        ("https://docs.x.test", "https://x.test", False),
+    ],
+)
+def test_an_address_is_added_only_if_the_text_does_not_show_it(
+    text: str, url: str, shown: bool
+) -> None:
+    assert address(text, url) == ("" if shown else f" ({url})")
+
+
+def test_links_in_footnotes_are_shown() -> None:
+    # References are often footnotes, and a footnote part has its own list of links.
+    namespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    content = (
+        f'<w:footnotes {W} xmlns:r="{namespace}"><w:footnote><w:p><w:hyperlink r:id="rId1">'
+        f"{run('source')}</w:hyperlink></w:p></w:footnote></w:footnotes>"
+    )
+    links = (
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f'<Relationship Id="rId1" Type="{REL}/hyperlink" Target="{PAPER}" TargetMode="External"/>'
+        "</Relationships>"
+    )
+    data = with_parts(
+        docx_with("footnotes", "footnotes.xml", content),
+        {"word/_rels/footnotes.xml.rels": links},
+    )
+    assert Block("fn1", "footnotes 1", "text", f"source ({PAPER})") in extract(FileKind.DOCX, data)
 
 
 def test_a_paragraph_with_an_outline_level_starts_a_section() -> None:
@@ -420,6 +526,25 @@ def test_hidden_notes_and_tiny_slide_text_are_labelled() -> None:
     )
 
 
+def test_the_address_behind_a_slide_link_is_shown() -> None:
+    def build(deck: Presentation) -> None:
+        slide = deck.slides.add_slide(deck.slide_layouts[5])
+        paragraph = slide.shapes.title.text_frame.paragraphs[0]
+        for text in ("this paper", PAPER):
+            linked = paragraph.add_run()
+            linked.text = text
+            linked.hyperlink.address = PAPER
+            paragraph.add_run().text = " "
+        notes = slide.notes_slide.notes_text_frame.paragraphs[0].add_run()
+        notes.text = "source"
+        notes.hyperlink.address = PAPER
+
+    assert extract(FileKind.PPTX, pptx_bytes(build)) == (
+        Block("s1", "slide 1", "text", f"this paper ({PAPER}) {PAPER}"),
+        Block("s1n", "slide 1, speaker notes", "notes", f"source ({PAPER})"),
+    )
+
+
 def test_slide_charts_are_read() -> None:
     content = f"<chartSpace {A}><ser><val><v>4.2</v><v>3.9</v></val></ser></chartSpace>"
     data = _deck_with(f"{REL}/chart", "charts/chart1.xml", content)
@@ -549,6 +674,38 @@ def test_a_pdf_page_without_resources_is_read() -> None:
     data = b"/Resourcez".join(pdf_bytes(["Hello", ""]).rsplit(b"/Resources", 1))
     result = read_file(FileKind.PDF, data)
     assert (result.pages, result.pages_without_text) == (2, 0)
+
+
+def test_the_addresses_behind_pdf_links_are_listed_once() -> None:
+    def link(url: str) -> str:
+        action = f"<< /S /URI /URI ({url}) >>"
+        return f"<< /Type /Annot /Subtype /Link /Rect [0 0 9 9] /A {action} >>"
+
+    data = pdf_bytes(
+        ["See this paper and https://docs.python.org"],
+        page_extra="/Annots [6 0 R 7 0 R 8 0 R 9 0 R]",
+        objects=[
+            link(PAPER),
+            link(PAPER),
+            link("https://docs.python.org"),
+            link("mailto:a@b.test"),
+        ],
+    )
+    expected = f"See this paper and https://docs.python.org\nLink: {PAPER}"
+    assert texts(extract(FileKind.PDF, data)) == [expected]
+
+
+def test_pdf_annotations_without_a_value_or_address_are_left_out() -> None:
+    data = pdf_bytes(
+        ["Text"],
+        page_extra="/Annots [6 0 R 7 0 R 8 0 R]",
+        objects=[
+            "<< /Type /Annot /Subtype /Link /Rect [0 0 9 9] >>",
+            "<< /Type /Annot /Subtype /Link /Rect [0 0 9 9] /A 7 >>",  # not an action
+            "<< /Type /Annot /Subtype /Widget /Rect [0 0 9 9] >>",
+        ],
+    )
+    assert texts(extract(FileKind.PDF, data)) == ["Text"]
 
 
 def test_filled_in_pdf_form_fields_are_read() -> None:

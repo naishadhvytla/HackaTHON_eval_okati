@@ -56,6 +56,11 @@ class PartTooLargeError(ArchiveError):
     """A part would take too much memory to parse."""
 
 
+def relationship_id(element: Element) -> str:
+    """The ``r:id`` attribute. A plain ``id`` is something else."""
+    return next((value for key, value in element.attrib.items() if key.endswith("}id")), "")
+
+
 def local_name(element: Element) -> str:
     """The tag without its namespace. Strict and transitional files use different namespaces."""
     return element.tag.rsplit("}", 1)[-1]
@@ -154,14 +159,24 @@ class OfficeArchive:
         raise ArchiveError(msg)
 
     def relationships(self, part: str) -> list[tuple[str, str, str]]:
-        """``(id, type, target part)`` for each part this one points to. Web links are skipped."""
-        folder, name = posixpath.split(part)
-        listing = posixpath.join(folder, "_rels", f"{name}.rels")
-        if listing not in self._zip.namelist():
-            return []
+        """``(id, type, target part)`` for each part this one points to."""
+        folder = posixpath.dirname(part)
         found = []
-        for item in self.xml(listing):
+        for item in self._relationships(part):
             if item.get("TargetMode") != "External":
                 target = posixpath.normpath(posixpath.join("/", folder, item.get("Target", "")))
                 found.append((item.get("Id", ""), item.get("Type", ""), target.lstrip("/")))
         return found
+
+    def links(self, part: str) -> dict[str, str]:
+        """The web address behind each link of this part. Nothing is ever fetched from it."""
+        return {
+            item.get("Id", ""): item.get("Target", "")
+            for item in self._relationships(part)
+            if item.get("TargetMode") == "External" and item.get("Type", "").endswith("/hyperlink")
+        }
+
+    def _relationships(self, part: str) -> list[Element]:
+        folder, name = posixpath.split(part)
+        listing = posixpath.join(folder, "_rels", f"{name}.rels")
+        return list(self.xml(listing)) if listing in self._zip.namelist() else []

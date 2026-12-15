@@ -7,6 +7,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from app.guard.links import college_sites
 from app.guard.redaction import Identity, Redactor
 
 TEAM = Identity(
@@ -66,16 +67,12 @@ def test_a_name_that_is_also_a_word_is_removed_when_it_is_written_as_a_name() ->
         ("Mail x.y+z@mail.example.ac.in now", "Mail [EMAIL] now"),
         ("x [at] example [dot] com", "[EMAIL]"),
         ("x (at) example.com", "[EMAIL]"),
-        ("See https://github.com/someone/repo?tab=1, then", "See [URL], then"),
-        ("(www.example.org)", "([URL])"),
-        ("linkedin.com/in/someone", "[URL]"),
         ("Call +91 98765 43210 today", "Call [PHONE] today"),
         ("9876543210, 98765-43210, (044) 555-0199", "[PHONE], [PHONE], [PHONE]"),
         ("(212) 555-0199 or 212-555-0199", "[PHONE] or [PHONE]"),
         ("+1-212-555-0199", "[PHONE]"),
         ("09876543210 or (022) 2345 6789", "[PHONE] or [PHONE]"),
         ("022-2345-6789", "[PHONE]"),
-        ("me.github.io/cv and linkedin.com/in/me", "[URL] and [URL]"),
     ],
 )
 def test_contact_details_are_removed_by_pattern(before: str, after: str) -> None:
@@ -96,6 +93,149 @@ def test_contact_details_are_removed_by_pattern(before: str, after: str) -> None
 )
 def test_measurements_and_code_are_not_mistaken_for_contact_details(text: str) -> None:
     assert redact(text, Identity()) == text
+
+
+# ---------------------------------------------------------------- links
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://arxiv.org/abs/1706.03762",
+        "https://doi.org/10.1145/3292500.3330701",
+        "https://github.com/tensorflow/tensorflow",
+        "https://cs.stanford.edu/people/karpathy/",
+        "https://en.wikipedia.org/wiki/Queueing_theory",
+        "www.python.org",
+        "docs.docker.com/compose",
+        "http://localhost:8000/docs",
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://leetcode.com/problems/two-sum",
+        "arXiv.org/abs/1706.03762",
+        "Fig.in/out",  # ordinary text that looks like a link
+        "https://medium.com/@someone/how-queues-work-1a2b",
+    ],
+)
+def test_a_reference_stays_so_its_relevance_can_be_judged(link: str) -> None:
+    assert redact(f"See {link}, which helped.") == f"See {link}, which helped."
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("https://github.com/asha-codes/campus-queue", "https://github.com/[ACCOUNT]/[TEAM]"),
+        ("https://campus-queue.vercel.app/demo", "https://[TEAM].vercel.app/demo"),
+        ("https://asha-codes.github.io", "https://[ACCOUNT].github.io"),
+        ("https://asharao.dev/cv", "https://[PERSON].dev/cv"),
+        ("https://x.test/asha%20rao/report.pdf", "https://x.test/[PERSON]/report.pdf"),
+        ("https://x.test/a@b.co/inbox", "https://x.test/[EMAIL]/inbox"),
+        ("https://x.test/asha/café@v1,2;x=3", "https://x.test/[PERSON]/café@v1,2;x=3"),
+        ("https://x.test/asha%2520rao/a", "https://x.test/[PERSON]/a"),  # encoded twice
+        ("https://x.test/view?id=asha-rao", "https://x.test/view?id=[PERSON]"),
+        ("https://x.test/%EF%BD%81sha-rao/demo", "https://x.test/[PERSON]/demo"),  # full-width a
+        ("https://x.test/%EF%BD%81%EF%BD%93%EF%BD%88%EF%BD%81", "https://x.test/[PERSON]"),
+        ("https://x.test/call/9876543210", "https://x.test/call/[PHONE]"),
+    ],
+)
+def test_only_the_identifying_part_of_a_link_is_removed(before: str, after: str) -> None:
+    assert redact(before) == after
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://www.linkedin.com/in/someone",
+        "linkedin.com/in/someone",
+        "https://in.linkedin.com/in/someone",
+        "https://x.com/someone/status/1",
+        "https://github.com/someone",
+        "https://medium.com/@someone",
+        "https://kaggle.com/someone",
+        "https://leetcode.com/u/someone",
+        "https://www.hackerrank.com/profile/someone",
+        "https://linkedin.com./in/someone",
+        "https://github.com\\someone",  # browsers read a backslash as a slash
+        "https://github.com/./someone",
+        "https://github.com/%2e/someone",
+        "https://github.com/;x/someone",
+        "https://stackoverflow.com/users/12/someone",
+        "https://www.researchgate.net/profile/Some-One",
+        "https://web.archive.org/web/2020/github.com/someone",
+        "https://web.archive.org/web/2020/https://linkedin.com/in/someone",
+        "https://x.test/go/https%3A%2F%2Fgithub.com%2Fsomeone",
+    ],
+)
+def test_a_link_to_a_person_is_removed_whoever_it_is(link: str) -> None:
+    text, counts = Redactor(Identity()).redact(f"By {link}.")
+    assert text == "By [PROFILE]."
+    assert counts == {"PROFILE": 1}
+
+
+def test_a_link_to_the_teams_college_is_removed() -> None:
+    identity = Identity(sites=("hilltop.edu",))
+    before = (
+        "https://cs.hilltop.edu/~x, www.hilltop.edu and hilltop.edu, not https://nothilltop.edu/a"
+    )
+    after = "[COLLEGE], [COLLEGE] and [COLLEGE], not https://nothilltop.edu/a"
+    assert redact(before, identity) == after
+
+
+def test_logins_search_terms_and_tokens_never_leave_with_a_link() -> None:
+    before = "https://user:secret@x.test/a/b?token=abc&q=1#me"
+    assert redact(before, Identity()) == "https://x.test/a/b"
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("https://x.test/hooks/12/AbCdEfGhIjKlMnOpQrStUvWx01", "https://x.test/hooks/12/[KEY]"),
+        ("https://x.test/a?id=ghp_aB3aB3aB3aB3aB3aB3aB3", "https://x.test/a?id=ghp_[KEY]"),
+        (
+            "https://x.test/how-queues-work-1a2b3c4d5e6f",
+            "https://x.test/how-queues-work-1a2b3c4d5e6f",
+        ),
+    ],
+)
+def test_a_key_inside_a_link_is_removed(before: str, after: str) -> None:
+    # A webhook or a shared document opens for anyone who has the address.
+    assert redact(before, Identity()) == after
+
+
+def test_only_a_short_plain_id_is_kept_from_the_search_part() -> None:
+    before = "https://x.test/a?id=12&sig=abc&v=" + "k" * 65 + "&doi=10.1/x"
+    assert redact(before, Identity()) == "https://x.test/a?id=12&doi=10.1/x"
+
+
+@pytest.mark.parametrize("link", ["https://x.test:port/a", "https://:80/a", "https://user@/a"])
+def test_a_link_that_makes_no_sense_is_removed(link: str) -> None:
+    text, counts = Redactor(Identity()).redact(f"See {link} now")
+    assert text == "See [URL] now"
+    assert counts == {"URL": 1}
+
+
+def test_a_very_long_link_is_cut() -> None:
+    assert redact("https://x.test/" + "a" * 900, Identity()) == "https://x.test/" + "a" * 199
+
+
+def test_an_encoded_link_cannot_bring_back_hidden_characters() -> None:
+    # Decoding is needed to find the name, but what was decoded must not enter the evidence.
+    after = redact("https://x.test/asha%20rao/%E2%80%8B%0Aend")
+    assert after == "https://x.test/[PERSON]/%0Aend"
+
+
+@pytest.mark.parametrize(
+    ("emails", "sites"),
+    [
+        (["a@student.hilltop.edu", "b@hilltop.edu"], ("hilltop.edu",)),
+        (["a@cse.hilltop.ac.in"], ("hilltop.ac.in",)),
+        (["a@gmail.com", "b@outlook.com", "c@yahoo.co.in"], ()),
+        (["not an address", "a@localhost", ""], ()),
+        (["a@hilltop.edu."], ("hilltop.edu",)),
+        (["a@ac.in", "b@.edu", "c@x..edu"], ()),  # "ac.in" would be every college in India
+    ],
+)
+def test_the_college_site_is_found_from_the_members_addresses(
+    emails: list[str], sites: tuple[str, ...]
+) -> None:
+    assert college_sites(emails) == sites
 
 
 def test_only_counts_are_reported_never_the_values() -> None:
@@ -121,7 +261,7 @@ def test_a_name_is_found_however_its_accents_are_stored() -> None:
 def test_a_name_that_equals_a_label_does_not_damage_the_labels() -> None:
     identity = Identity(people=("Person Url",), teams=("Team",))
     assert redact("Person Url leads Team, see https://x.test", identity) == (
-        "[PERSON] leads [TEAM], see [URL]"
+        "[PERSON] leads [TEAM], see https://x.test"
     )
 
 

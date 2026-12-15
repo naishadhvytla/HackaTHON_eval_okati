@@ -5,7 +5,7 @@ Diagram and chart text belongs to its slide and follows the slide's other text.
 
 from xml.etree.ElementTree import Element
 
-from app.intake.archive import ArchiveError, OfficeArchive, local_name
+from app.intake.archive import ArchiveError, OfficeArchive, local_name, relationship_id
 from app.intake.extract.blocks import Block, Extraction, tidy, visible_and_hidden
 from app.intake.extract.drawing import attribute, chart_text, drawing_text
 
@@ -17,7 +17,7 @@ def _slide_parts(archive: OfficeArchive) -> list[str]:
     targets = {key: part for key, _, part in archive.relationships(main)}
     for item in archive.xml(main).iter():
         if local_name(item) == "sldId":
-            key = next((v for k, v in item.attrib.items() if k.endswith("}id")), "")
+            key = relationship_id(item)
             if key not in targets:
                 msg = "a slide is missing"
                 raise ArchiveError(msg)
@@ -40,7 +40,7 @@ def read_pptx(data: bytes) -> Extraction:
     for number, part in enumerate(slides, start=1):
         slide = archive.xml(part)
         off = attribute(slide, "show") in ("0", "false")
-        shown, hidden = drawing_text(slide, hidden=off)
+        shown, hidden = drawing_text(slide, hidden=off, links=archive.links(part))
         notes: tuple[list[str], list[str]] = ([], [])
         comments: tuple[list[str], list[str]] = ([], [])
         for _, relation, target in archive.relationships(part):
@@ -51,7 +51,7 @@ def read_pptx(data: bytes) -> Extraction:
                 (hidden if off else shown).extend(more_shown)
                 hidden += more_hidden
             elif kind == "notesSlide":
-                notes = drawing_text(archive.xml(target))
+                notes = drawing_text(archive.xml(target), links=archive.links(target))
             elif kind == "comments":
                 comments = _comments(archive.xml(target))
         if not tidy(shown) and any(local_name(item) == "pic" for item in slide.iter()):

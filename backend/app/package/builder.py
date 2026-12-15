@@ -5,7 +5,7 @@ Each piece of text goes through the same steps, in this order:
 2. scan it for injection phrases, both as it was and cleaned: an invisible character can stand
    between words or inside one. All sources are scanned as one text, before they are split, so a
    phrase cannot hide across two pages, units or files;
-3. remove identifiers;
+3. remove identifiers, but keep links, so that references can be judged;
 4. split it into evidence units of at most ``MAX_UNIT_CHARS`` characters.
 
 Units come in a fixed order: the form, the files in upload order, the README, the file tree. If
@@ -23,6 +23,7 @@ from typing import Final
 
 from app.guard.cleaning import clean
 from app.guard.injection import scan
+from app.guard.links import decoded
 from app.guard.redaction import Identity, Redactor
 from app.intake.extract import Block, Unreadable
 from app.intake.extract.markdown import read_markdown
@@ -40,7 +41,9 @@ _EVIDENCE_KINDS: Final = frozenset({"text", "notes", "readme"})
 
 @dataclass(frozen=True, slots=True)
 class ProjectForm:
-    """What the team typed in (FR-04). URLs are left out: they would be removed anyway."""
+    """What the team typed in (FR-04). The repository is read separately, and the address of the
+    demo is left out, because the evaluators cannot open it.
+    """
 
     title: str
     abstract: str
@@ -199,7 +202,10 @@ def build_package(inputs: PackageInputs) -> BuiltPackage:
             prompt_version=inputs.prompt_version,
             units=kept,
             truncation=truncation,
-            prescan_flags=scan("\n".join(texts) for texts in (raw, readable, smuggled)),
+            prescan_flags=scan(
+                # The last one finds a phrase written as ignore%20previous%20instructions.
+                ["\n".join(raw), "\n".join(readable), "\n".join(smuggled), decoded("\n".join(raw))]
+            ),
         )
     return BuiltPackage(
         package=package,

@@ -79,7 +79,7 @@
       }
     ]
   },
-  "prompt_version": "dual-lens-eval-1.0",
+  "prompt_version": "dual-lens-eval-1.1",
   "units": [
     {
       "unit_id": "F1:p1:s1",

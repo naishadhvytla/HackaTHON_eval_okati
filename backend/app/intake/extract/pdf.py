@@ -15,12 +15,14 @@ from pypdf.errors import (
     LimitReachedError,
     WrongPasswordError,
 )
+from pypdf.generic import DictionaryObject, NullObject
 
 from app.intake.extract.blocks import (
     Block,
     Extraction,
     Unreadable,
     UnreadableFileError,
+    address,
     tidy,
 )
 
@@ -30,17 +32,23 @@ MAX_PAGES: Final = 300
 logging.getLogger("pypdf").setLevel(logging.CRITICAL)
 
 
-def _annotations(page: PageObject) -> tuple[list[str], list[str]]:
-    """The values of form fields, and the text of comments."""
+def _annotations(page: PageObject) -> tuple[list[str], list[str], list[str]]:
+    """The values of form fields, the text of comments, and the addresses behind links."""
     values: list[str] = []
     comments: list[str] = []
+    links: list[str] = []
     for reference in page.annotations or ():
         annotation = reference.get_object()
-        is_field = annotation.get("/Subtype") == "/Widget"
-        text = annotation.get("/V" if is_field else "/Contents")
+        kind = annotation.get("/Subtype")
+        if kind == "/Link":
+            action = annotation.get("/A", NullObject()).get_object()
+            if isinstance(action, DictionaryObject) and "/URI" in action:
+                links.append(str(action["/URI"]))
+            continue
+        text = annotation.get("/V" if kind == "/Widget" else "/Contents")
         if text is not None:
-            (values if is_field else comments).append(str(text))
-    return values, comments
+            (values if kind == "/Widget" else comments).append(str(text))
+    return values, comments, links
 
 
 def _has_pictures(page: PageObject) -> bool:
@@ -60,8 +68,10 @@ def _read(data: bytes) -> Extraction:
     blocks = []
     only_pictures = 0
     for number, page in enumerate(reader.pages, start=1):
-        values, comments = _annotations(page)
+        values, comments, links = _annotations(page)
         text = tidy([*page.extract_text().splitlines(), *values])
+        not_shown = [url for url in dict.fromkeys(links) if address(text, url)]
+        text = tidy([text, *(f"Link: {url}" for url in not_shown)])
         if not text and _has_pictures(page):
             only_pictures += 1
         blocks.append(Block(f"p{number}", f"page {number}", "text", text))

@@ -1,12 +1,16 @@
 """Reading DrawingML text, which slides, speaker notes, diagrams and charts share."""
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Final
 from xml.etree.ElementTree import Element
 
-from app.intake.archive import local_name
+from app.intake.archive import local_name, relationship_id
+from app.intake.extract.blocks import address
 
 _SLIDE_NUMBER: Final = "slidenum"
 _TINY_SIZE: Final = 200  # hundredths of a point: 2 points
+_NO_LINKS: Final[Mapping[str, str]] = MappingProxyType({})
 
 
 def attribute(element: Element, name: str) -> str | None:
@@ -39,18 +43,36 @@ def _is_tiny(run: Element) -> bool:
     return properties is not None and at_most(attribute(properties, "sz"), _TINY_SIZE)
 
 
-def _paragraph(element: Element, shown: list[str], hidden: list[str], *, off: bool) -> None:
+def _address_of(run: Element, links: Mapping[str, str]) -> str:
+    properties = child(run, "rPr")
+    link = None if properties is None else child(properties, "hlinkClick")
+    return "" if link is None else links.get(relationship_id(link), "")
+
+
+def _paragraph(
+    element: Element,
+    shown: list[str],
+    hidden: list[str],
+    *,
+    off: bool,
+    links: Mapping[str, str],
+) -> None:
     for item in element:
         name = local_name(item)
+        target = hidden if off or _is_tiny(item) else shown
         if name == "t":
-            (hidden if off else shown).append(item.text or "")
+            target.append(item.text or "")
         elif name == "br":
-            (hidden if off else shown).append("\n")
+            target.append("\n")
         elif name != "Fallback" and attribute(item, "type") != _SLIDE_NUMBER:
-            _paragraph(item, shown, hidden, off=off or _is_tiny(item))
+            before = len(target)
+            _paragraph(item, shown, hidden, off=target is hidden, links=links)
+            target.append(address("".join(target[before:]), _address_of(item, links)))
 
 
-def drawing_text(element: Element, *, hidden: bool = False) -> tuple[list[str], list[str]]:
+def drawing_text(
+    element: Element, *, hidden: bool = False, links: Mapping[str, str] = _NO_LINKS
+) -> tuple[list[str], list[str]]:
     """The visible and the hidden paragraphs below ``element``, in document order."""
     shown_lines: list[str] = []
     hidden_lines: list[str] = []
@@ -62,11 +84,11 @@ def drawing_text(element: Element, *, hidden: bool = False) -> tuple[list[str], 
         if name == "p":
             shown: list[str] = []
             tiny: list[str] = []
-            _paragraph(item, shown, tiny, off=item_hidden)
+            _paragraph(item, shown, tiny, off=item_hidden, links=links)
             shown_lines.append("".join(shown))
             hidden_lines.append("".join(tiny))
             continue
-        shown_below, hidden_below = drawing_text(item, hidden=item_hidden)
+        shown_below, hidden_below = drawing_text(item, hidden=item_hidden, links=links)
         shown_lines += shown_below
         hidden_lines += hidden_below
     return shown_lines, hidden_lines

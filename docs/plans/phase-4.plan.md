@@ -20,7 +20,7 @@ The parts that need no Supabase project come first.
 | 4.4 | GitHub evidence (`intake/github.py`) | BD-15 | no |
 | 4.5 | Package builder (`package/builder.py`) | FR-06(a), (b), (d) | no |
 | 4.6 | Schema: missing submission fields, evidence issues, state-transition triggers, deletion rules, retention | FR-04, SEC-10, M7, M10 | no |
-| 4.7 | Preparing a submission in the worker: read files, build and store the package, start the evaluation | FR-05(d), FR-07 | no |
+| 4.7 | Preparing a submission in the worker: read files, build and store the package (the redactor must be given the repository owner and the college's sites from `college_sites`, with a test), start the evaluation | FR-05(d), FR-07 | no |
 | 4.8 | API foundation: errors, settings, rate limits, storage and email adapters with local versions | SEC-04, SEC-06 to SEC-08 | no |
 | 4.9 | Sign-in and roles: JWT checks, first administrator, role changes | FR-01, SEC-01, SEC-02, TC-01, TC-02 | only for the live check |
 | 4.10 | Hackathons, rubrics, teams, submissions | FR-02 to FR-04, TC-03, TC-06 | no |
@@ -58,7 +58,8 @@ A file that is encrypted, corrupt, empty or too slow raises `UnreadableFileError
 ### 4.3 Cleaning and identifier removal
 
 - **Cleaning:** full-width, ligature and styled letters become plain ones; hidden characters are removed and counted. Superscripts and fractions are kept, because `10²` must not become `102`. (The Phase 0 outline said full NFKC, which would do that.)
-- **Identifiers:** the names, team, college and GitHub owner we hold for the team, plus patterns for emails, phone numbers and URLs. Each is replaced by a label such as `[PERSON]`. Only counts are kept; the removed values are not stored or logged.
+- **Identifiers:** the names, team, college and GitHub owner we hold for the team, plus patterns for emails, phone numbers and links to profiles. Each is replaced by a label such as `[PERSON]`. Only counts are kept; the removed values are not stored or logged.
+- **Links:** they stay, so that references can be judged (DEC-83). The readers also show the address behind a link in Word, PowerPoint and PDF files.
 
 ### 4.5 Package builder
 
@@ -74,7 +75,7 @@ A file that is encrypted, corrupt, empty or too slow raises `UnreadableFileError
 |---|---|---|
 | Office libraries | Read the XML directly with `zipfile` and `defusedxml`. `python-docx` and `python-pptx` are used only to build test files. | The build prompt lists both libraries, but they do not expose text boxes, footnotes, SmartArt or slide comments, where an injection can hide. Less code touches hostile files. |
 | Incomplete evidence | An unreadable file, an unreachable repository or a truncated package always sends the result to a judge (`EVIDENCE_INCOMPLETE`). | Two evaluators can agree on a low score because neither saw the missing part. The SRS asks for an inaccessible repository to be flagged for the judge; this treats the other two the same way. |
-| URLs | Replaced by `[URL]`, including harmless ones. | A domain or path often names a person or team. |
+| Links | Kept. Only the parts that identify the team or a person are removed (DEC-83). | Owner's answer of 16 Dec 2026: without the link, nobody can see whether a reference is relevant. |
 | Form fields | Title, abstract, alignment and technologies are evidence units of kind `form`. | FR-04 collects them, and evaluators need them. |
 | Retention | Raw text can be removed only by one database function, 180 days after release, leaving hashes, scores and audit events. | SEC-10 requires it, but Phase 3 made these rows undeletable. |
 
@@ -98,12 +99,12 @@ Checked on PyPI on 15 Dec 2026: permissive licence, no known vulnerabilities. `d
 | Risk | Mitigation |
 |---|---|
 | A crafted file hangs or exhausts the reader | Size, entry and unpacked-size limits before reading; a child process with a time limit |
-| A name nobody told us about stays in the text | Documented residual risk (DEC-17); patterns catch emails, phones and URLs |
+| A name nobody told us about stays in the text | Documented residual risk (DEC-17); patterns catch emails, phones and links to profiles |
 | Removing a name that is also an ordinary word ("Grace", "Mark") damages the text | Single names match only when capitalised; the full name matches in any case |
 | Scanned PDFs have no text | The file is reported unreadable and a judge decides |
 | Supabase is not set up yet | Everything except the live sign-in and storage check is built and tested locally |
 
-## Questions, with the default used until answered
+## Questions, answered by the owner on 16 Dec 2026
 
-1. Should a truncated package always go to a judge? **Default: yes.** At 120,000 characters this is rare.
-2. Is replacing every URL acceptable? **Default: yes.**
+1. Should a judge always decide when evidence is missing or cut short? **Yes** (DEC-79).
+2. Is replacing every link by `[URL]` acceptable? **No**, because then nobody can see whether the references are relevant. Links stay (DEC-83).
