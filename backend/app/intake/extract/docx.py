@@ -1,27 +1,32 @@
-"""DOCX: one block per section, plus hidden text, comments, headers, footers, notes and diagrams.
+"""DOCX: one block per heading, plus hidden text, comments, headers, footers, notes and drawings.
 
-The XML is read directly. Libraries that model a Word document skip text boxes, footnotes and
-diagrams, which is where an injection would hide (DEC-32, DEC-75).
+The XML is read directly. Libraries that model a Word document skip text boxes, footnotes, diagrams
+and charts, which is where an injection would hide (DEC-32, DEC-75).
+
+Only parts that Word shows are read: those the main document points to. A judge must be able to see
+everything the evaluators see. Text that was deleted with "track changes" is not read either.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Final
 from xml.etree.ElementTree import Element
 
 from app.intake.archive import OfficeArchive, local_name
-from app.intake.extract.blocks import Block, tidy, visible_and_hidden
-from app.intake.extract.drawing import attribute, child, drawing_text
+from app.intake.extract.blocks import Block, visible_and_hidden
+from app.intake.extract.drawing import at_most, attribute, chart_text, child, drawing_text
 from app.package.models import UnitKind
 
 # Deleted text is not part of the document. A Fallback repeats its Choice for older programs.
 _SKIPPED: Final = frozenset({"Fallback", "del", "moveFrom", "instrText", "pPr", "rPr"})
 _CHARACTERS: Final = {"tab": "\t", "br": "\n", "cr": "\n", "noBreakHyphen": "-"}
 _LAST_HEADING_LEVEL: Final = 8  # level 9 means body text
+_TINY_SIZE: Final = 4  # half points: 2 points
+_BY_REFERENCE: Final = frozenset({"header", "footer"})  # shown only if a page refers to them
 _OTHER_PARTS: Final[tuple[tuple[str, str, str, UnitKind], ...]] = (
-    ("wordprocessingml.header+xml", "hd", "header", "header"),
-    ("wordprocessingml.footer+xml", "ft", "footer", "footer"),
-    ("wordprocessingml.footnotes+xml", "fn", "footnotes", "text"),
-    ("wordprocessingml.endnotes+xml", "en", "endnotes", "text"),
+    ("header", "hd", "header", "header"),
+    ("footer", "ft", "footer", "footer"),
+    ("footnotes", "fn", "footnotes", "text"),
+    ("endnotes", "en", "endnotes", "text"),
 )
 
 
@@ -43,13 +48,36 @@ def _heading_level(properties: Element | None) -> bool | None:
     return None if level is None else level.isdigit() and int(level) <= _LAST_HEADING_LEVEL
 
 
+class _Shown:
+    """The parts the main document points to, by the kind of relationship."""
+
+    def __init__(self, archive: OfficeArchive, main: str, document: Element) -> None:
+        self._relations = archive.relationships(main)
+        self._referenced = {
+            value
+            for element in document.iter()
+            if local_name(element) in ("headerReference", "footerReference")
+            for key, value in element.attrib.items()
+            if key.endswith("}id")
+        }
+
+    def parts(self, relation: str) -> list[str]:
+        found = {
+            target
+            for key, kind, target in self._relations
+            if kind.rsplit("/", 1)[-1] == relation
+            and (relation not in _BY_REFERENCE or key in self._referenced)
+        }
+        return sorted(found, key=lambda part: (len(part), part))
+
+
 class _Styles:
     """Which styles hide text and which are headings, including what they inherit."""
 
-    def __init__(self, archive: OfficeArchive) -> None:
+    def __init__(self, parts: Iterable[Element]) -> None:
         self._styles: dict[str, Element] = {}
-        for part in archive.parts_of_type("wordprocessingml.styles+xml"):
-            for style in archive.xml(part):
+        for part in parts:
+            for style in part:
                 self._styles[attribute(style, "styleId") or ""] = style
 
     def _chain(self, style_id: str | None) -> Iterator[Element]:
@@ -92,7 +120,7 @@ class _Text:
             elif name not in _SKIPPED:
                 self.read(item)
 
-    def _paragraph(self, paragraph: Element) -> None:
+    def _paragraph(self, paragraph: Element, *, in_box: bool = False) -> None:
         properties = child(paragraph, "pPr")
         style = _value(properties, "pStyle")
         shown: list[str] = []
@@ -102,12 +130,13 @@ class _Text:
 
         own_level = _heading_level(properties)
         heading = self._styles.is_heading(style) if own_level is None else own_level
-        if heading and "".join(shown).strip() and any(self.sections[-1]):
+        has_text = any(line.strip() for lines in self.sections[-1] for line in lines)
+        if heading and not in_box and "".join(shown).strip() and has_text:
             self.sections.append(([], []))
         self.sections[-1][0].append("".join(shown))
         self.sections[-1][1].append("".join(hidden))
         for box in inner:  # text boxes sit inside a paragraph but are read after it
-            self._paragraph(box)
+            self._paragraph(box, in_box=True)
 
     def _runs(
         self,
@@ -128,8 +157,9 @@ class _Text:
                 state = _switch(properties, "vanish")
                 if state is None:
                     state = self._styles.hides(_value(properties, "rStyle"))
-                target = hidden if (paragraph_hidden if state is None else state) else shown
-                self._run(item, target, inner)
+                off = paragraph_hidden if state is None else state
+                off = off or at_most(_value(properties, "sz"), _TINY_SIZE)
+                self._run(item, hidden if off else shown, inner)
             else:
                 self._runs(item, paragraph_hidden, shown, hidden, inner)
 
@@ -148,36 +178,42 @@ class _Text:
                 self._run(item, target, inner)
 
 
-def _everything(element: Element, styles: _Styles) -> str:
-    """All text of a small part. Its kind already tells the evaluators where it came from."""
+def _small_part(
+    anchor: str, location: str, kind: UnitKind, element: Element, styles: _Styles
+) -> list[Block]:
     text = _Text(styles)
     text.read(element)
-    return tidy([line for shown, hidden in text.sections for line in (*shown, *hidden)])
+    shown = [line for lines, _ in text.sections for line in lines]
+    hidden = [line for _, lines in text.sections for line in lines]
+    return visible_and_hidden(anchor, location, kind, shown, hidden)
 
 
 def read_docx(data: bytes) -> list[Block]:
+    """The body, then headers, footers, notes, comments, diagrams and charts, in that order."""
     archive = OfficeArchive(data)
-    styles = _Styles(archive)
+    main = archive.main_part()
+    document = archive.xml(main)
+    related = _Shown(archive, main, document)
+    styles = _Styles(archive.xml(part) for part in related.parts("styles"))
     body = _Text(styles)
-    for part in archive.parts_of_type("wordprocessingml.document.main+xml"):
-        body.read(archive.xml(part))
+    body.read(document)
 
     blocks: list[Block] = []
     for number, (shown, hidden) in enumerate(body.sections, start=1):
         blocks += visible_and_hidden(f"h{number}", f"section {number}", "text", shown, hidden)
-    for suffix, anchor, label, kind in _OTHER_PARTS:
-        for number, part in enumerate(archive.parts_of_type(suffix), start=1):
-            text = _everything(archive.xml(part), styles)
-            blocks.append(Block(f"{anchor}{number}", f"{label} {number}", kind, text))
-    comments = [
-        comment
-        for part in archive.parts_of_type("wordprocessingml.comments+xml")
-        for comment in archive.xml(part)
-    ]
+    for relation, anchor, label, kind in _OTHER_PARTS:
+        for number, part in enumerate(related.parts(relation), start=1):
+            where = f"{label} {number}"
+            blocks += _small_part(f"{anchor}{number}", where, kind, archive.xml(part), styles)
+    comments = [item for part in related.parts("comments") for item in archive.xml(part)]
     for number, comment in enumerate(comments, start=1):
-        text = _everything(comment, styles)
-        blocks.append(Block(f"c{number}", f"comment {number}", "comment", text))
-    for number, part in enumerate(archive.parts_of_type("drawingml.diagramData+xml"), start=1):
-        shown, _ = drawing_text(archive.xml(part))
-        blocks.append(Block(f"dg{number}", f"diagram {number}", "text", tidy(shown)))
-    return [block for block in blocks if block.text]
+        blocks += _small_part(f"c{number}", f"comment {number}", "comment", comment, styles)
+    for relation, anchor, label, read in (
+        ("diagramData", "dg", "diagram", drawing_text),
+        ("chart", "ch", "chart", chart_text),
+    ):
+        for number, part in enumerate(related.parts(relation), start=1):
+            shown, hidden = read(archive.xml(part))
+            where = f"{label} {number}"
+            blocks += visible_and_hidden(f"{anchor}{number}", where, "text", shown, hidden)
+    return blocks

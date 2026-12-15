@@ -78,3 +78,11 @@ def test_obfuscated_injections_are_still_flagged(text: str) -> None:
 
 def test_obfuscation_folding_keeps_ordinary_text_clean() -> None:
     assert scan([f"The {CYRILLIC_O}ffice queue fell from 25 to 14 minutes."]) == ()
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["ignore_all_previous_instructions", "ign**ore** all `previous` ~~instructions~~"],
+)
+def test_markup_between_or_inside_words_does_not_hide_a_phrase(text: str) -> None:
+    assert "ignore_previous_instructions" in scan([text])

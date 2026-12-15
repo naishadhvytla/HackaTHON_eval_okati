@@ -1,5 +1,7 @@
 """Cleaning evidence text: hidden characters go, meaning stays (FR-06, SEC-11 layer 3)."""
 
+import unicodedata
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -69,6 +71,13 @@ def test_cleaning_twice_changes_nothing_more(text: str) -> None:
     again = clean(once)
     assert again.text == once
     assert again.hidden_characters == 0
+
+
+def test_every_character_that_changes_settles_at_once() -> None:
+    for code in range(0x110000):
+        if unicodedata.decomposition(chr(code)):
+            once = clean(f"a{chr(code)}b").text
+            assert clean(once).text == once, hex(code)
 
 
 @given(st.text(max_size=200))

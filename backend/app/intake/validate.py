@@ -21,7 +21,9 @@ from app.intake.limits import MAX_FILE_BYTES, MAX_FILES
 PDF_SIGNATURE: Final = b"%PDF-"
 OLE_SIGNATURE: Final = bytes.fromhex("d0cf11e0a1b11ae1")
 MAX_STEM_CHARS: Final = 100
-_ENCRYPTED_STREAM: Final = "EncryptedPackage".encode("utf-16-le")
+_PROTECTED_STREAMS: Final = ("EncryptionInfo", "EncryptedPackage")
+# One of these is in every old .doc, .xls or .ppt, and in anything with macros.
+_OLD_STREAMS: Final = ("WordDocument", "Workbook", "PowerPoint Document", "_VBA_PROJECT")
 _OFFICE: Final = "application/vnd.openxmlformats-officedocument."
 
 
@@ -111,8 +113,16 @@ def _safe_stem(stem: str) -> str:
 
 
 def is_password_protected_office(data: bytes) -> bool:
-    """A protected DOCX or PPTX is an OLE container with this stream. An old .doc has none."""
-    return data.startswith(OLE_SIGNATURE) and _ENCRYPTED_STREAM in data
+    """A protected DOCX or PPTX is an OLE container with two known streams and no old ones."""
+
+    def has(stream: str) -> bool:
+        return stream.encode("utf-16-le") in data
+
+    return (
+        data.startswith(OLE_SIGNATURE)
+        and all(has(stream) for stream in _PROTECTED_STREAMS)
+        and not any(has(stream) for stream in _OLD_STREAMS)
+    )
 
 
 def _check_content(kind: FileKind, data: bytes) -> None:
@@ -137,10 +147,10 @@ def _is_utf8_text(data: bytes) -> bool:
 def _is_office(kind: FileKind, data: bytes) -> bool:
     try:
         archive = OfficeArchive(data)
+        return archive.type_of(archive.main_part()) == MAIN_PART_TYPES[kind]
     except UnsafeArchiveError:
         raise RejectedFileError(Rejection.UNSAFE_ARCHIVE) from None
     except MacroError:
         raise RejectedFileError(Rejection.MACROS) from None
     except ArchiveError:
         return False
-    return bool(archive.parts_of_type(MAIN_PART_TYPES[kind]))

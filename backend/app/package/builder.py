@@ -2,7 +2,9 @@
 
 Each piece of text goes through the same steps, in this order:
 1. clean it, so hidden characters are gone;
-2. scan it for injection phrases, before it is split, so a phrase cannot hide across two units;
+2. scan it for injection phrases, both as it was and cleaned: an invisible character can stand
+   between words or inside one. All sources are scanned as one text, before they are split, so a
+   phrase cannot hide across two pages, units or files;
 3. remove identifiers;
 4. split it into evidence units of at most ``MAX_UNIT_CHARS`` characters.
 
@@ -17,7 +19,6 @@ listed in ``issues``, and any issue later sends the result to a judge.
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from itertools import groupby
 from typing import Final
 
 from app.guard.cleaning import clean
@@ -31,6 +32,7 @@ from app.verification.models import Rubric
 
 MAX_UNIT_CHARS: Final = 1_500
 TRUNCATED: Final = "TRUNCATED"
+MOSTLY_IMAGES: Final = "MOSTLY_IMAGES"
 _BOUNDARIES: Final = ("\n\n", "\n", ". ", " ")
 # A form, a list of file names or hidden text alone is not evidence that someone built something.
 _EVIDENCE_KINDS: Final = frozenset({"text", "notes", "readme"})
@@ -52,6 +54,7 @@ class ReadFile:
 
     blocks: tuple[Block, ...] = ()
     problem: Unreadable | None = None
+    mostly_images: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,11 +145,12 @@ def _fit(
 
 
 def _issues(inputs: PackageInputs, truncation: TruncationRecord) -> tuple[str, ...]:
-    found = [
-        f"F{number}:{file.problem.value}"
-        for number, file in enumerate(inputs.files, start=1)
-        if file.problem is not None
-    ]
+    found = []
+    for number, file in enumerate(inputs.files, start=1):
+        if file.problem is not None:
+            found.append(f"F{number}:{file.problem.value}")
+        elif file.mostly_images:
+            found.append(f"F{number}:{MOSTLY_IMAGES}")
     if inputs.repository is not None and inputs.repository.problem is not None:
         found.append(f"REPOSITORY:{inputs.repository.problem}")
     if truncation.truncated:
@@ -158,7 +162,9 @@ def build_package(inputs: PackageInputs) -> BuiltPackage:
     redactor = Redactor(inputs.identity)
     redactions: Counter[str] = Counter()
     hidden_characters = 0
-    to_scan: list[str] = []
+    raw: list[str] = []
+    readable: list[str] = []
+    smuggled: list[str] = []
     units: list[EvidenceUnit] = []
 
     def redact(text: str) -> str:
@@ -166,24 +172,22 @@ def build_package(inputs: PackageInputs) -> BuiltPackage:
         redactions.update(counts)
         return redacted
 
-    for label, blocks in groupby(_sources(inputs), key=lambda item: item[0]):
-        texts: list[str] = []
-        for _, block in blocks:
-            cleaned = clean(block.text)
-            hidden_characters += cleaned.hidden_characters
-            texts.append(cleaned.text)
-            to_scan.append(cleaned.smuggled)
-            units += [
-                EvidenceUnit(
-                    unit_id=f"{label}:{block.anchor}:{number}",
-                    source_file=label,
-                    location=block.location,
-                    kind=block.kind,
-                    text=part,
-                )
-                for number, part in enumerate(split_text(redact(cleaned.text)), start=1)
-            ]
-        to_scan.append("\n".join(texts))  # the whole source at once: a phrase can cross pages
+    for label, block in _sources(inputs):
+        cleaned = clean(block.text)
+        hidden_characters += cleaned.hidden_characters
+        raw.append(block.text)
+        readable.append(cleaned.text)
+        smuggled.append(cleaned.smuggled)
+        units += [
+            EvidenceUnit(
+                unit_id=f"{label}:{block.anchor}:{number}",
+                source_file=label,
+                location=block.location,
+                kind=block.kind,
+                text=part,
+            )
+            for number, part in enumerate(split_text(redact(cleaned.text)), start=1)
+        ]
 
     kept, truncation = _fit(units, inputs.max_chars)
     has_evidence = any(unit.kind in _EVIDENCE_KINDS and has_text(unit.text) for unit in kept)
@@ -195,7 +199,7 @@ def build_package(inputs: PackageInputs) -> BuiltPackage:
             prompt_version=inputs.prompt_version,
             units=kept,
             truncation=truncation,
-            prescan_flags=scan(to_scan),
+            prescan_flags=scan("\n".join(texts) for texts in (raw, readable, smuggled)),
         )
     return BuiltPackage(
         package=package,

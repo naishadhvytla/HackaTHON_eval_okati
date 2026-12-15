@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-from app.intake.archive import MAX_ENTRIES, MAX_UNPACKED_BYTES
+from app.intake.archive import MAX_CONTROL_BYTES, MAX_ENTRIES, MAX_UNPACKED_BYTES
 from app.intake.limits import MAX_FILE_BYTES, MAX_FILES
 from app.intake.validate import (
     FileKind,
@@ -20,16 +20,21 @@ from tests.support.files import (
     DOCX_MAIN,
     OLE_SIGNATURE,
     PPTX_MAIN,
+    ROOT_RELS,
     content_types,
     docx_bytes,
     docx_with_raw_name,
     minimal_docx,
     pdf_bytes,
     pptx_bytes,
+    root_relationship,
+    with_parts,
     zip_bytes,
 )
 
-ENCRYPTED_STREAM = "EncryptedPackage".encode("utf-16-le")
+PROTECTED = OLE_SIGNATURE + b"\x00".join(
+    name.encode("utf-16-le") for name in ("EncryptionInfo", "EncryptedPackage")
+)
 
 
 def rejection(name: str, data: bytes) -> Rejection:
@@ -122,7 +127,7 @@ def test_an_encrypted_zip_entry_is_rejected() -> None:
 
 
 def test_an_archive_with_too_many_entries_is_rejected() -> None:
-    extra = [(f"word/{n}.xml", b"") for n in range(MAX_ENTRIES - 2)]
+    extra = [(f"word/{n}.xml", b"") for n in range(MAX_ENTRIES - 3)]
     assert check_upload("a.docx", minimal_docx(*extra)).kind is FileKind.DOCX
     one_more = minimal_docx(*extra, ("word/x.xml", b""))
     assert rejection("a.docx", one_more) is Rejection.UNSAFE_ARCHIVE
@@ -147,6 +152,23 @@ def test_macros_are_rejected(content_type: str) -> None:
     assert rejection("a.docx", data) is Rejection.MACROS
 
 
+@pytest.mark.parametrize("name", ["word/vbaProject.bin", "word/activeX/activeX1.bin"])
+def test_macros_are_rejected_even_if_they_are_not_declared(name: str) -> None:
+    assert rejection("a.docx", minimal_docx((name, b"x"))) is Rejection.MACROS
+
+
+def test_the_control_parts_are_small_before_anything_parses_them() -> None:
+    # This check runs outside the sandbox. 8 KB of ZIP can hold 8 MB of tags, and a parser turns
+    # that into hundreds of megabytes of memory.
+    types = content_types(DOCX_MAIN, extra="<a/>" * (MAX_CONTROL_BYTES // 4))
+    assert rejection("a.docx", minimal_docx(types=types)) is Rejection.UNSAFE_ARCHIVE
+
+
+def test_a_main_part_that_nothing_opens_does_not_make_a_word_file() -> None:
+    data = with_parts(minimal_docx(), {ROOT_RELS: root_relationship("word/other.xml")})
+    assert rejection("a.docx", data) is Rejection.CONTENT_MISMATCH
+
+
 def test_content_types_cannot_attack_the_xml_parser() -> None:
     bomb = '<!DOCTYPE x [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]><Types>&b;</Types>'
     assert rejection("a.docx", zip_bytes({CONTENT_TYPES: bomb})) is Rejection.CONTENT_MISMATCH
@@ -155,13 +177,25 @@ def test_content_types_cannot_attack_the_xml_parser() -> None:
 @pytest.mark.parametrize("name", ["report.docx", "deck.pptx"])
 def test_a_password_protected_office_file_is_accepted_for_now(name: str) -> None:
     # TC-05: it is found unreadable later and the submission becomes UNSUPPORTED.
-    checked = check_upload(name, OLE_SIGNATURE + b"\x00" * 64 + ENCRYPTED_STREAM)
+    checked = check_upload(name, PROTECTED)
     assert checked.kind is FileKind(name.rsplit(".", 1)[1].upper())
 
 
+@pytest.mark.parametrize("stream", ["WordDocument", "PowerPoint Document", "_VBA_PROJECT"])
+def test_an_old_office_file_cannot_pass_as_a_protected_one(stream: str) -> None:
+    # Old formats can carry macros. They always contain one of these streams, protected ones never.
+    data = PROTECTED + stream.encode("utf-16-le")
+    assert rejection("report.docx", data) is Rejection.CONTENT_MISMATCH
+
+
 def test_the_main_part_is_recognised_wherever_it_is() -> None:
-    types = content_types(PPTX_MAIN, part="/custom/place.xml")
-    data = zip_bytes({CONTENT_TYPES: types, "custom/place.xml": "<presentation/>"})
+    data = zip_bytes(
+        {
+            CONTENT_TYPES: content_types(PPTX_MAIN, part="/custom/place.xml"),
+            ROOT_RELS: root_relationship("custom/place.xml"),
+            "custom/place.xml": "<presentation/>",
+        }
+    )
     assert check_upload("deck.pptx", data).kind is FileKind.PPTX
 
 

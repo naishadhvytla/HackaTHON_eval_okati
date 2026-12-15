@@ -1,5 +1,7 @@
 """Extraction in a separate process that can always be stopped (SEC-12, TC-05)."""
 
+import json
+import os
 import sys
 import time
 from multiprocessing.connection import Connection
@@ -8,15 +10,15 @@ from types import SimpleNamespace
 import pytest
 
 from app.intake import sandbox
-from app.intake.extract import Block, Unreadable, UnreadableFileError
+from app.intake.extract import Block, Extraction, Unreadable, UnreadableFileError
 from app.intake.sandbox import extract_safely
 from app.intake.validate import FileKind
 from tests.support.files import pdf_bytes
 
 
 def test_the_child_process_returns_the_same_blocks() -> None:
-    blocks = extract_safely(FileKind.PDF, pdf_bytes(["Hello"]))
-    assert blocks == (Block("p1", "page 1", "text", "Hello"),)
+    result = extract_safely(FileKind.PDF, pdf_bytes(["Hello"]))
+    assert result == Extraction((Block("p1", "page 1", "text", "Hello"),), pages=1)
 
 
 def test_the_child_process_reports_why_a_file_is_unreadable() -> None:
@@ -37,10 +39,23 @@ def _talk_nonsense(_kind: str, _data: bytes, sender: Connection) -> None:
     sender.send_bytes(b'{"blocks": "nonsense"}')
 
 
+def _stall_halfway(_kind: str, _data: bytes, sender: Connection) -> None:
+    """Announce more bytes than are sent, which keeps a plain read waiting forever."""
+    if os.name != "nt":
+        os.write(sender.fileno(), bytes([0, 0, 16, 0]) + b"partial")
+    time.sleep(60)
+
+
+def _nest_deeply(_kind: str, _data: bytes, sender: Connection) -> None:
+    sender.send_bytes(b"[" * 200_000)
+
+
 @pytest.mark.parametrize(
     ("child", "code"),
     [
         (_hang, Unreadable.TIMED_OUT),
+        (_stall_halfway, Unreadable.TIMED_OUT),
+        (_nest_deeply, Unreadable.CORRUPT),
         (_die, Unreadable.CORRUPT),
         (_talk_nonsense, Unreadable.CORRUPT),
     ],
@@ -77,11 +92,13 @@ def test_the_child_sends_its_answer(monkeypatch: pytest.MonkeyPatch) -> None:
         def send_bytes(self, data: bytes) -> None:
             sent.append(data)
 
-    monkeypatch.setattr(sandbox, "limit_memory", lambda: None)
+    monkeypatch.setattr(sandbox, "lock_down", lambda: None)
     sandbox.run_child("MARKDOWN", b"hi", Sender())  # type: ignore[arg-type]
-    assert sent == [
-        b'{"blocks": [{"anchor": "h1", "location": "section 1", "kind": "text", "text": "hi"}]}'
-    ]
+    assert json.loads(sent[0]) == {
+        "blocks": [{"anchor": "h1", "location": "section 1", "kind": "text", "text": "hi"}],
+        "pages": 0,
+        "pages_without_text": 0,
+    }
 
 
 def test_memory_is_limited_where_the_system_supports_it(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -93,3 +110,27 @@ def test_memory_is_limited_where_the_system_supports_it(monkeypatch: pytest.Monk
     monkeypatch.setattr(sys, "platform", "win32")
     sandbox.limit_memory()
     assert limits == [(9, (sandbox.MAX_MEMORY_BYTES, sandbox.MAX_MEMORY_BYTES))]
+
+
+def _show_secret(_kind: str, _data: bytes, sender: Connection) -> None:
+    sandbox.lock_down()
+    found = os.environ.get("LLM_API_KEY", "nothing")
+    block = {"anchor": "a", "location": "b", "kind": "text", "text": found}
+    sender.send_bytes(json.dumps({"blocks": [block]}).encode())
+
+
+def test_the_child_forgets_the_parents_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_API_KEY", "a-made-up-key")
+    monkeypatch.setattr(sandbox, "run_child", _show_secret)
+    assert extract_safely(FileKind.PDF, b"").blocks[0].text == "nothing"
+
+
+def test_locking_down_clears_the_environment_and_limits_memory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    environment = {"LLM_API_KEY": "a-made-up-key"}
+    limited: list[bool] = []
+    monkeypatch.setattr(os, "environ", environment)
+    monkeypatch.setattr(sandbox, "limit_memory", lambda: limited.append(True))
+    sandbox.lock_down()
+    assert (environment, limited) == ({}, [True])

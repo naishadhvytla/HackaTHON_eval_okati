@@ -5,6 +5,7 @@ has passed these checks:
 - no path traversal, absolute paths, drive letters, links or encrypted entries;
 - no two entries with the same name, so every program sees the same content;
 - limits on the number of entries and on the unpacked size, against ZIP bombs;
+- small control parts, because they are parsed during the upload check, outside the sandbox;
 - no macros.
 
 XML is parsed with ``defusedxml``, with DTDs and entities switched off.
@@ -23,8 +24,11 @@ from defusedxml.ElementTree import fromstring
 ZIP_SIGNATURE: Final = b"PK\x03\x04"
 MAX_ENTRIES: Final = 2_000
 MAX_UNPACKED_BYTES: Final = 100 * 1024 * 1024
+MAX_CONTROL_BYTES: Final = 1024 * 1024
+MAX_PART_BYTES: Final = 25 * 1024 * 1024
 _CONTENT_TYPES: Final = "[Content_Types].xml"
 _MACRO_MARKS: Final = ("macroenabled", "vbaproject")
+_MACRO_NAMES: Final = ("vbaproject", "/activex/")
 _READ_ERRORS: Final = (
     zipfile.BadZipFile,
     NotImplementedError,
@@ -48,9 +52,18 @@ class MacroError(ArchiveError):
     """The file contains macros."""
 
 
+class PartTooLargeError(ArchiveError):
+    """A part would take too much memory to parse."""
+
+
 def local_name(element: Element) -> str:
     """The tag without its namespace. Strict and transitional files use different namespaces."""
     return element.tag.rsplit("}", 1)[-1]
+
+
+def _is_oversized_control_part(info: zipfile.ZipInfo) -> bool:
+    control = info.filename == _CONTENT_TYPES or info.filename.endswith(".rels")
+    return control and info.file_size > MAX_CONTROL_BYTES
 
 
 def _is_unsafe(info: zipfile.ZipInfo) -> bool:
@@ -79,6 +92,7 @@ class OfficeArchive:
             raise ArchiveError(msg) from exc
         self._check_entries()
         self._types: dict[str, str] = {}
+        self._default_types: dict[str, str] = {}
         self._read_content_types()
 
     def _check_entries(self) -> None:
@@ -88,10 +102,13 @@ class OfficeArchive:
             len(entries) > MAX_ENTRIES
             or len(names) != len(entries)
             or sum(entry.file_size for entry in entries) > MAX_UNPACKED_BYTES
-            or any(_is_unsafe(entry) for entry in entries)
+            or any(_is_unsafe(entry) or _is_oversized_control_part(entry) for entry in entries)
         ):
             msg = "the archive has unsafe names, links, encryption, or too much content"
             raise UnsafeArchiveError(msg)
+        if any(mark in name for name in names for mark in _MACRO_NAMES):
+            msg = "the file contains macros"
+            raise MacroError(msg)
 
     def _read_content_types(self) -> None:
         for element in self.xml(_CONTENT_TYPES):
@@ -101,6 +118,8 @@ class OfficeArchive:
                 raise MacroError(msg)
             if local_name(element) == "Override":
                 self._types[element.get("PartName", "").lstrip("/")] = content_type
+            else:
+                self._default_types[element.get("Extension", "").casefold()] = content_type
 
     def read(self, part: str) -> bytes:
         # zipfile never returns more than the size declared in the directory, and the declared
@@ -112,6 +131,9 @@ class OfficeArchive:
             raise ArchiveError(msg) from exc
 
     def xml(self, part: str) -> Element:
+        if any(e.filename == part and e.file_size > MAX_PART_BYTES for e in self._zip.infolist()):
+            msg = "a part of the file is too large"
+            raise PartTooLargeError(msg)
         try:
             root: Element = fromstring(self.read(part), forbid_dtd=True)
         except (ParseError, ValueError, LookupError) as exc:
@@ -119,12 +141,17 @@ class OfficeArchive:
             raise ArchiveError(msg) from exc
         return root
 
-    def parts_of_type(self, suffix: str) -> list[str]:
-        """Parts whose content type ends with ``suffix``, in a natural and stable order."""
-        found = [
-            part for part, content_type in self._types.items() if content_type.endswith(suffix)
-        ]
-        return sorted(found, key=lambda part: (len(part), part))
+    def type_of(self, part: str) -> str:
+        extension = posixpath.splitext(part)[1].lstrip(".").casefold()
+        return self._types.get(part) or self._default_types.get(extension, "")
+
+    def main_part(self) -> str:
+        """The part a program opens first. Anything not reachable from it is never shown."""
+        for _, relation, target in self.relationships(""):
+            if relation.endswith("/officeDocument"):
+                return target
+        msg = "the file has no main part"
+        raise ArchiveError(msg)
 
     def relationships(self, part: str) -> list[tuple[str, str, str]]:
         """``(id, type, target part)`` for each part this one points to. Web links are skipped."""

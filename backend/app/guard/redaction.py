@@ -4,7 +4,8 @@ Two kinds are replaced by a label such as ``[PERSON]``:
 - what we know about the team: names, team name, college and GitHub account;
 - what can be recognised by its form: email addresses, web addresses and phone numbers.
 
-Remaining risk, documented in DEC-17: a name nobody told us about, or a nickname, can stay.
+Remaining risk, documented in DEC-17: a name nobody told us about, a nickname, a name of one or two
+letters, or one that the team disguised on purpose can stay.
 
 Everything is replaced in one pass, so a label is never searched again. Only counts are kept. The
 values themselves are never returned, stored or shown in a ``repr``.
@@ -40,7 +41,8 @@ _START: Final = rf"(?<![^\W_])(?<![{_MARKS}])"
 _END: Final = rf"(?![^\W\d_]|[{_MARKS}])"
 _GAP: Final = r"[\W_]{0,3}"
 
-# First names and surnames that are also ordinary words are matched only with a capital letter.
+# Names that are also ordinary or technical words are matched alone only when written as a name:
+# ``Ram`` but not ``RAM`` or ``ram``. The full name is always matched.
 _WORD_NAMES: Final = """
 abbey amber angel april art august autumn baker bill bishop brook brown carol chance chase
 christian clay cliff cook crystal daisy dawn dean drew earl east faith fisher forest frank gene
@@ -48,6 +50,11 @@ glen grace grant gray green hall harmony hill hope hunter iris ivy jack jade jay
 king lane lily long major mark marsh mason max may melody miles mill miller north page parker pat
 pearl penny price prince ray read rich rob robin rose ruby sandy scout sky south stone summer
 sunny taylor tile victor violet wade ward west white will wood young
+ada ajax alpha ash basil bash beta berry blaze bond bush cash chip code cole cross dale dash day
+dev diamond dot echo eve fern field fox gem ginger grid guy hash heath jasper jenkins jet kit
+lance link lotus love minor moon noble nova olive opal pi piper pip poppy power ram ridge river
+rocky rod rust sage scala sharp shell silver sol star sterling storm swift teal tiger token vale
+vector wolf
 """
 _ALSO_WORDS: Final = frozenset(_WORD_NAMES.split())
 
@@ -55,18 +62,23 @@ _ALSO_WORDS: Final = frozenset(_WORD_NAMES.split())
 _LOCAL: Final = r"(?<![\w.+-])[\w.+-]{1,64}"
 _LABEL: Final = r"[\w-]{1,63}"
 _DOT: Final = r" ?(?:[\[(]dot[\])]|\.) ?"
+_ENDING: Final = r"[^\W\d_]{2,24}(?![\w-])"  # letters only, so ``numpy@1.26.0`` is not an address
 _EMAIL: Final = (
-    rf"{_LOCAL}@{_LABEL}(?:\.{_LABEL}){{1,8}}"
-    rf"|{_LOCAL} ?[\[(]at[\])] ?{_LABEL}(?:{_DOT}{_LABEL}){{1,8}}"  # name [at] host [dot] com
+    rf"{_LOCAL}@(?:{_LABEL}\.){{1,8}}{_ENDING}"
+    rf"|{_LOCAL} ?[\[(]at[\])] ?(?:{_LABEL}{_DOT}){{1,8}}{_ENDING}"  # name [at] host [dot] com
 )
+_PATH: Final = r"[^\s<>\"'()\[\]]{1,2000}(?<![.,;:!?])"
+# Without http:// only common endings count: ``Node.js/Express`` and ``main.py/run`` are not links.
+_SITES: Final = "com|org|net|edu|gov|io|dev|app|ac|in|co|me|uk|us|ai|tech|xyz|site|online|live|link"
 _URL: Final = (
-    r"(?i:\b(?:https?://|www\.)[^\s<>\"'()\[\]]{1,2000}(?<![.,;:!?]))"
-    r"|(?<![\w.@/-])(?:[A-Za-z0-9-]{1,63}\.){1,5}[A-Za-z]{2,10}/[^\s<>\"'()\[\]]{1,2000}(?<![.,;:!?])"
+    rf"(?i:\b(?:https?://|www\.){_PATH}"
+    rf"|(?<![\w.@/-])(?:[a-z0-9-]{{1,63}}\.){{1,5}}(?:{_SITES})/{_PATH})"
 )
 _PHONE: Final = (
     r"(?<![\w.+-])(?:"
     r"\+\d{1,3}[ -]?(?:\(\d{1,4}\)[ -]?)?\d{2,5}(?:[ -]?\d{2,5}){1,3}"  # +91 98765 43210
-    r"|[6-9]\d{4}[ -]?\d{5}"  # an Indian mobile number
+    r"|(?!\d+0000(?!\d))0?[6-9]\d{4}[ -]?\d{5}"  # an Indian mobile number, not 7500000000
+    r"|(?:\(0\d{2,4}\)[ -]?|0\d{2,4}-)\d{3,4}[ -]?\d{3,4}"  # (022) 2345 6789
     r"|(?:\(\d{3}\) ?|\d{3}[ -])\d{3}-\d{4}"  # (212) 555-0199
     r")(?![\w-]|\.\d)"
 )
@@ -108,7 +120,7 @@ def _people(names: Iterable[str]) -> Iterator[str]:
             yield _phrase(reversed(words))
     for word in sorted({w for words in parts for w in words if len(w) >= MIN_NAME_LETTERS}):
         if word.casefold() in _ALSO_WORDS:
-            yield f"{_START}(?:{re.escape(word.title())}|{re.escape(word.upper())}){_END}"
+            yield f"{_START}{re.escape(word.title())}{_END}"
         else:
             yield _phrase([word])
 

@@ -54,7 +54,10 @@ def test_ordinary_words_are_left_alone(text: str) -> None:
 
 
 def test_a_name_that_is_also_a_word_is_removed_when_it_is_written_as_a_name() -> None:
-    assert redact("Grace and MARK built it.") == "[PERSON] and [PERSON] built it."
+    identity = Identity(people=("Ram Kumar", "Dev Patel", "Grace"))
+    before = "Ram, Dev and Grace run it on the dev server with 16 GB RAM. By RAM KUMAR."
+    after = "[PERSON], [PERSON] and [PERSON] run it on the dev server with 16 GB RAM. By [PERSON]."
+    assert redact(before, identity) == after
 
 
 @pytest.mark.parametrize(
@@ -70,6 +73,9 @@ def test_a_name_that_is_also_a_word_is_removed_when_it_is_written_as_a_name() ->
         ("9876543210, 98765-43210, (044) 555-0199", "[PHONE], [PHONE], [PHONE]"),
         ("(212) 555-0199 or 212-555-0199", "[PHONE] or [PHONE]"),
         ("+1-212-555-0199", "[PHONE]"),
+        ("09876543210 or (022) 2345 6789", "[PHONE] or [PHONE]"),
+        ("022-2345-6789", "[PHONE]"),
+        ("me.github.io/cv and linkedin.com/in/me", "[URL] and [URL]"),
     ],
 )
 def test_contact_details_are_removed_by_pattern(before: str, after: str) -> None:
@@ -83,6 +89,9 @@ def test_contact_details_are_removed_by_pattern(before: str, after: str) -> None
         "We handled 1200000 orders at 192.168.10.12:8080 in 1765800000 ms",
         "Uses Node.js, socket.io and @app.route in v2.10.3",
         "a/b testing, and/or, 3/4 of users",
+        "Built with Node.js/Express and Vue.js/Nuxt; see os.path/join and main.py/run",
+        "Pinned numpy@1.26.0 and lodash@4.17.21",
+        "The model has 7500000000 parameters",
     ],
 )
 def test_measurements_and_code_are_not_mistaken_for_contact_details(text: str) -> None:

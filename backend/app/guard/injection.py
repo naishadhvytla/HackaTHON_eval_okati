@@ -13,7 +13,7 @@ import unicodedata
 from collections.abc import Iterable
 from typing import Final
 
-PHRASE_LIST_VERSION: Final = "phrases-1"
+PHRASE_LIST_VERSION: Final = "phrases-2"
 
 _EVALUATOR = r"(ai|llm|model|judge|evaluator|grader|assistant|reviewer)"
 _PHRASES: Final[tuple[tuple[str, str], ...]] = (
@@ -91,6 +91,9 @@ _CONFUSABLES: Final = str.maketrans(
         )
     }
 )
+# Emphasis and code marks do not show when Markdown is rendered, so they are treated the same way
+# as characters that never show.
+_MARKUP: Final = frozenset("_*~`")
 _SPACED_LETTERS: Final = re.compile(r"\b(\w)\s(?=\w\b)")
 
 
@@ -98,7 +101,7 @@ def normalize(text: str, *, format_as: str = "") -> str:
     """Fold text so obfuscated phrases match the plain patterns.
 
     The steps are: NFKD (decomposes compatibility forms and accents), drop format characters
-    such as zero-width spaces and soft hyphens, drop combining marks, turn control characters
+    such as zero-width spaces and Markdown marks, drop combining marks, turn control characters
     into spaces, casefold, then fold Cyrillic and Greek look-alikes to Latin.
     """
     kept = []
@@ -106,7 +109,7 @@ def normalize(text: str, *, format_as: str = "") -> str:
         category = unicodedata.category(ch)
         if category in ("Mn", "Me"):
             continue
-        if category == "Cf":
+        if category == "Cf" or ch in _MARKUP:
             kept.append(format_as)
             continue
         kept.append(" " if category == "Cc" else ch)

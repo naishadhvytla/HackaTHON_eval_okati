@@ -13,6 +13,7 @@ DOCX_MAIN = "application/vnd.openxmlformats-officedocument.wordprocessingml.docu
 PPTX_MAIN = "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"
 OLE_SIGNATURE = bytes.fromhex("d0cf11e0a1b11ae1")
 CONTENT_TYPES = "[Content_Types].xml"
+ROOT_RELS = "_rels/.rels"
 
 type Entry = tuple[str | zipfile.ZipInfo, bytes]
 
@@ -42,7 +43,13 @@ def pptx_bytes(build: Callable[[Presentation], object] | None = None) -> bytes:
     return buffer.getvalue()
 
 
-def pdf_bytes(pages: Sequence[str], *, page_extra: str = "", objects: Sequence[str] = ()) -> bytes:
+def pdf_bytes(
+    pages: Sequence[str],
+    *,
+    page_extra: str = "",
+    resources: str = "",
+    objects: Sequence[str] = (),
+) -> bytes:
     """A minimal PDF with one line of text per page.
 
     ``page_extra`` is added to every page dictionary. ``objects`` are appended after the pages, so
@@ -58,7 +65,8 @@ def pdf_bytes(pages: Sequence[str], *, page_extra: str = "", objects: Sequence[s
         contents = len(bodies)
         bodies.append(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {contents} 0 R {page_extra} >>"
+            f"/Resources << /Font << /F1 3 0 R >> {resources} >> "
+            f"/Contents {contents} 0 R {page_extra} >>"
         )
         page_numbers.append(len(bodies))
     kids = " ".join(f"{n} 0 R" for n in page_numbers)
@@ -88,6 +96,15 @@ def content_types(main_type: str, part: str = "/word/document.xml", extra: str =
     )
 
 
+def root_relationship(part: str = "word/document.xml") -> str:
+    """``_rels/.rels``: which part a program opens first."""
+    relation = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+    return (
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f'<Relationship Id="rId1" Type="{relation}" Target="{part}"/></Relationships>'
+    )
+
+
 def zip_bytes(entries: Mapping[str, str | bytes] | Sequence[Entry]) -> bytes:
     pairs = entries.items() if isinstance(entries, Mapping) else entries
     buffer = io.BytesIO()
@@ -102,6 +119,7 @@ def minimal_docx(*extra: Entry, types: str | None = None) -> bytes:
     return zip_bytes(
         [
             (CONTENT_TYPES, (types or content_types(DOCX_MAIN)).encode()),
+            (ROOT_RELS, root_relationship().encode()),
             ("word/document.xml", b"<document/>"),
             *extra,
         ]
@@ -125,3 +143,12 @@ def with_parts(original: bytes, changes: Mapping[str, str | bytes | None]) -> by
 def read_part(original: bytes, name: str) -> str:
     with zipfile.ZipFile(io.BytesIO(original)) as archive:
         return archive.read(name).decode("utf-8")
+
+
+def with_related_part(original: bytes, owner: str, relation: str, part: str, content: str) -> bytes:
+    """Add a part and the relationship that makes a program show it. ``part`` is next to owner."""
+    folder, name = owner.rsplit("/", 1)
+    listing = f"{folder}/_rels/{name}.rels"
+    entry = f'<Relationship Id="rId99{len(part)}" Type="{relation}" Target="{part}"/>'
+    changed = read_part(original, listing).replace("</Relationships>", f"{entry}</Relationships>")
+    return with_parts(original, {listing: changed, f"{folder}/{part}": content})

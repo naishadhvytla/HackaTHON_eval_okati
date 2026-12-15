@@ -5,10 +5,11 @@ unexpected error counts as a damaged file, so it can never pass silently as "no 
 ``app.intake.sandbox.extract_safely`` for real uploads: it runs this in a process it can stop.
 """
 
-from app.intake.archive import ArchiveError
+from app.intake.archive import ArchiveError, PartTooLargeError
 from app.intake.extract.blocks import (
     MAX_TEXT_CHARS,
     Block,
+    Extraction,
     Unreadable,
     UnreadableFileError,
 )
@@ -19,30 +20,32 @@ from app.intake.extract.pptx import read_pptx
 from app.intake.validate import FileKind, is_password_protected_office
 from app.verification.gates import has_text
 
-__all__ = ["Block", "Unreadable", "UnreadableFileError", "extract"]
+__all__ = ["Block", "Extraction", "Unreadable", "UnreadableFileError", "extract"]
 
 
-def _read(kind: FileKind, data: bytes) -> list[Block]:
+def _read(kind: FileKind, data: bytes) -> Extraction:
     if kind is FileKind.PDF:
         return read_pdf(data)
     if kind is FileKind.MARKDOWN:
-        return read_markdown(data.decode("utf-8-sig"))
+        return Extraction(tuple(read_markdown(data.decode("utf-8-sig"))))
     if is_password_protected_office(data):
         raise UnreadableFileError(Unreadable.ENCRYPTED)
-    return read_docx(data) if kind is FileKind.DOCX else read_pptx(data)
+    return Extraction(tuple(read_docx(data))) if kind is FileKind.DOCX else read_pptx(data)
 
 
-def extract(kind: FileKind, data: bytes) -> tuple[Block, ...]:
+def extract(kind: FileKind, data: bytes) -> Extraction:
     try:
-        blocks = _read(kind, data)
+        extraction = _read(kind, data)
     except UnreadableFileError:
         raise
+    except PartTooLargeError:
+        raise UnreadableFileError(Unreadable.TOO_LARGE) from None
     except ArchiveError:
         raise UnreadableFileError(Unreadable.CORRUPT) from None
     except Exception:  # noqa: BLE001 - fail closed: a reader that fails has not read the file
         raise UnreadableFileError(Unreadable.CORRUPT) from None
-    if sum(len(block.text) for block in blocks) > MAX_TEXT_CHARS:
+    if sum(len(block.text) for block in extraction.blocks) > MAX_TEXT_CHARS:
         raise UnreadableFileError(Unreadable.TOO_LARGE)
-    if not any(has_text(block.text) for block in blocks):
+    if not any(has_text(block.text) for block in extraction.blocks):
         raise UnreadableFileError(Unreadable.NO_TEXT)
-    return tuple(blocks)
+    return extraction

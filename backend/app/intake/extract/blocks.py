@@ -40,9 +40,26 @@ class Block:
     text: str
 
 
+@dataclass(frozen=True, slots=True)
+class Extraction:
+    """The text of one file. ``pages`` counts PDF pages or slides; other types have none.
+
+    The evaluators read text only. If most pages are pictures, they have not seen the project, and
+    a judge has to decide.
+    """
+
+    blocks: tuple[Block, ...]
+    pages: int = 0
+    pages_without_text: int = 0
+
+    @property
+    def mostly_images(self) -> bool:
+        return self.pages_without_text * 2 > self.pages
+
+
 def tidy(lines: list[str]) -> str:
-    """Join paragraphs, dropping the empty ones."""
-    return "\n".join(line.strip() for line in lines if line.strip())
+    """Join paragraphs, dropping the empty ones. Indentation stays: in code it has a meaning."""
+    return "\n".join(line.rstrip() for line in lines if line.strip())
 
 
 def visible_and_hidden(

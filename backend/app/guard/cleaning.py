@@ -40,7 +40,11 @@ _VARIATION_SELECTORS: Final = (
 
 @dataclass(frozen=True, slots=True)
 class Cleaned:
-    """``smuggled`` is text that was hidden in tag characters. It is scanned but never sent."""
+    """``smuggled`` is text that was hidden in tag characters. It is scanned but never sent.
+
+    ``hidden_characters`` is for information only. Emoji and Indian scripts use some of these
+    characters properly, so the count alone is never a reason for review.
+    """
 
     text: str
     hidden_characters: int
@@ -66,7 +70,7 @@ def clean(text: str) -> Cleaned:
     kept: list[str] = []
     smuggled: list[str] = []
     hidden = 0
-    for ch in _LINE_BREAKS.sub("\n", text):
+    for ch in unicodedata.normalize("NFC", _LINE_BREAKS.sub("\n", text)):
         if ch in "\n\t":
             kept.append(ch)
         elif ord(ch) in _TAG_BLOCK:
