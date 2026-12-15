@@ -11,6 +11,7 @@ XML is parsed with ``defusedxml``, with DTDs and entities switched off.
 """
 
 import io
+import posixpath
 import stat
 import zipfile
 import zlib
@@ -124,3 +125,16 @@ class OfficeArchive:
             part for part, content_type in self._types.items() if content_type.endswith(suffix)
         ]
         return sorted(found, key=lambda part: (len(part), part))
+
+    def relationships(self, part: str) -> list[tuple[str, str, str]]:
+        """``(id, type, target part)`` for each part this one points to. Web links are skipped."""
+        folder, name = posixpath.split(part)
+        listing = posixpath.join(folder, "_rels", f"{name}.rels")
+        if listing not in self._zip.namelist():
+            return []
+        found = []
+        for item in self.xml(listing):
+            if item.get("TargetMode") != "External":
+                target = posixpath.normpath(posixpath.join("/", folder, item.get("Target", "")))
+                found.append((item.get("Id", ""), item.get("Type", ""), target.lstrip("/")))
+        return found
