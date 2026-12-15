@@ -5,10 +5,9 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.db.jobs import claim_next_job, create_job
+from app.db.jobs import ClaimedJob, claim_next_job, create_job
 from tests.support.database import seed_package
 
 pytestmark = pytest.mark.integration
@@ -44,7 +43,8 @@ async def test_two_workers_never_claim_the_same_job(engine: AsyncEngine) -> None
 
     async def claim(worker: str) -> uuid.UUID | None:
         async with engine.begin() as c:
-            return await claim_next_job(c, worker_id=worker, now=NOW, lease=LEASE)
+            claimed = await claim_next_job(c, worker_id=worker, now=NOW, lease=LEASE)
+            return claimed.id if claimed else None
 
     claimed = await asyncio.gather(claim("w1"), claim("w2"), claim("w3"))
     taken = [job for job in claimed if job is not None]
@@ -58,21 +58,12 @@ async def test_an_expired_lease_is_recovered_and_counted(engine: AsyncEngine) ->
         job, _ = await create_job(
             c, submission_id=submission, package_id=package, idempotency_key="job:k1"
         )
-    async with engine.begin() as c:
-        assert await claim_next_job(c, worker_id="w1", now=NOW, lease=LEASE) == job
-    async with engine.begin() as c:
-        assert (
-            await claim_next_job(c, worker_id="w2", now=NOW + timedelta(minutes=1), lease=LEASE)
-            is None
-        )
-    async with engine.begin() as c:
-        assert (
-            await claim_next_job(c, worker_id="w2", now=NOW + timedelta(minutes=6), lease=LEASE)
-            == job
-        )
-        recoveries = (
-            await c.execute(
-                text("SELECT recoveries FROM evaluation_jobs WHERE id = :j"), {"j": job}
-            )
-        ).scalar_one()
-    assert recoveries == 1
+
+    async def claim(worker: str, minutes: int) -> ClaimedJob | None:
+        moment = NOW + timedelta(minutes=minutes)
+        async with engine.begin() as c:
+            return await claim_next_job(c, worker_id=worker, now=moment, lease=LEASE)
+
+    assert await claim("w1", 0) == ClaimedJob(job, submission, package, 0, "w1")
+    assert await claim("w2", 1) is None
+    assert await claim("w2", 6) == ClaimedJob(job, submission, package, 1, "w2")

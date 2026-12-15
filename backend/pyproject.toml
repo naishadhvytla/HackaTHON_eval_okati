@@ -72,6 +72,9 @@ select = [
     "E501",     # generated table definitions keep long column lines
     "PLR0915",  # one upgrade() creates the whole initial schema
 ]
+"worker/__main__.py" = [
+    "T201",     # start-up errors go to the console, before logging is set up
+]
 "scripts/**" = [
     "T201",     # command-line scripts print their report
 ]
@@ -83,7 +86,7 @@ quote-style = "double"
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["app", "tests", "scripts"]
+files = ["app", "worker", "tests", "scripts"]
 mypy_path = "."
 explicit_package_bases = true
 warn_unreachable = true
@@ -121,7 +124,7 @@ markers = [
 # ---------------------------------------------------------------- coverage
 [tool.coverage.run]
 branch = true
-source = ["app"]
+source = ["app", "worker"]
 
 [tool.coverage.report]
 fail_under = 80
@@ -129,4 +132,5 @@ show_missing = true
 exclude_also = [
     "if TYPE_CHECKING:",
     "@overload",
+    "if __name__ == .__main__.:",
 ]

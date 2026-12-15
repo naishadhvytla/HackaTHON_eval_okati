@@ -6,7 +6,8 @@ Startup is refused (``ValidationError``) if any of these hold:
 - the gateway URL is not https, except on localhost
 - the timeout, attempt count or gap limit is outside the SRS limits
 
-The API key is a ``SecretStr``, so it never appears in a ``repr`` or a log line.
+The API key and the database URL are ``SecretStr``, so they never appear in a ``repr`` or a log
+line.
 
 Prices in ``MODEL_PRICES_JSON`` should be written as strings, for example
 ``{"m": {"input": "0.15", "output": "0.60"}}``, so that they stay exact decimals.
@@ -49,6 +50,9 @@ class Settings(BaseSettings):
 
     app_env: Literal["development", "test", "production"] = "development"
     evaluator_mode: Literal["fixture", "live"] = "fixture"
+
+    # postgresql+asyncpg://... It holds the database password, so it is a secret too.
+    database_url: SecretStr | None = None
 
     llm_base_url: str | None = None
     llm_api_key: SecretStr | None = None

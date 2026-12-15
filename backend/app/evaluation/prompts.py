@@ -125,6 +125,11 @@ def build_messages(package: FrozenPackage, boundary: str) -> list[Message]:
     ]
 
 
+def prompt_length(package: FrozenPackage) -> int:
+    """Characters sent to each evaluator, for the cost estimate. The boundary has a fixed size."""
+    return sum(len(message["content"]) for message in build_messages(package, new_boundary()))
+
+
 def _nullable_string() -> dict[str, Any]:
     return {"type": ["string", "null"]}
 

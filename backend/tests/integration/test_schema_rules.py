@@ -212,7 +212,9 @@ async def test_h1_the_app_role_can_do_its_own_work(engine: AsyncEngine) -> None:
             package_id=seed.package,
             idempotency_key="job:k1",
         )
-        assert await claim_next_job(connection, worker_id="w1", now=NOW, lease=LEASE) == job
+        claimed = await claim_next_job(connection, worker_id="w1", now=NOW, lease=LEASE)
+        assert claimed is not None
+        assert claimed.id == job
         await _audit(connection)
 
 
@@ -471,7 +473,8 @@ async def test_m3_a_criterion_score_is_a_real_number(engine: AsyncEngine, score:
     ("change", "constraint"),
     [
         ({"server": "NaN"}, "total_range"),
-        ({"reported": "100.01"}, "total_range"),
+        ({"reported": "100.02"}, "total_range"),
+        ({"server": "100.01"}, "total_range"),
         ({"server": None}, "totals_only_when_valid"),
         ({"status": "INVALID"}, "totals_only_when_valid"),
         ({"raw": None}, "outcome_shape"),

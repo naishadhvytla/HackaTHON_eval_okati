@@ -702,6 +702,7 @@ def upgrade() -> None:
         sa.Column("idempotency_key", sa.Text(), nullable=False),
         sa.Column("state", sa.Text(), server_default="PENDING", nullable=False),
         sa.Column("recoveries", sa.Integer(), server_default="0", nullable=False),
+        sa.Column("cost", sa.Numeric(), server_default="0", nullable=True),
         sa.Column("locked_until", sa.DateTime(timezone=True), nullable=True),
         sa.Column("locked_by", sa.Text(), nullable=True),
         sa.Column(
@@ -715,6 +716,9 @@ def upgrade() -> None:
             sa.DateTime(timezone=True),
             server_default=sa.text("now()"),
             nullable=False,
+        ),
+        sa.CheckConstraint(
+            "cost >= 0 AND cost < 'Infinity'::numeric", name=op.f("ck_evaluation_jobs_cost_range")
         ),
         sa.CheckConstraint(
             "state IN ('PENDING', 'A_DONE', 'A_FAILED', 'B_DONE', 'B_FAILED', 'VERIFIED', 'AUTO_FINALIZED', 'SENT_FOR_REVIEW', 'FINALIZED')",
@@ -768,6 +772,7 @@ def upgrade() -> None:
         sa.Column("failure_kind", sa.Text(), nullable=True),
         sa.Column("raw_output", sa.JSON(none_as_null=True), nullable=True),
         sa.Column("attempts", sa.JSON(), server_default="[]", nullable=False),
+        sa.Column("gates", sa.JSON(), server_default="[]", nullable=False),
         sa.Column("reported_total", sa.Numeric(), nullable=True),
         sa.Column("server_total", sa.Numeric(), nullable=True),
         sa.Column("suspected_injection", sa.Boolean(), server_default="false", nullable=False),
@@ -799,7 +804,7 @@ def upgrade() -> None:
             name=op.f("ck_evaluations_validation_status_valid"),
         ),
         sa.CheckConstraint(
-            "server_total BETWEEN 0 AND 100 AND reported_total BETWEEN 0 AND 100",
+            "server_total BETWEEN 0 AND 100 AND abs(reported_total - server_total) <= 0.01",
             name=op.f("ck_evaluations_total_range"),
         ),
         sa.ForeignKeyConstraint(
@@ -912,9 +917,9 @@ def upgrade() -> None:
             ["job_id"], ["evaluation_jobs.id"], name=op.f("fk_spot_checks_job_id_evaluation_jobs")
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_spot_checks")),
+        sa.UniqueConstraint("job_id", name=op.f("uq_spot_checks_job_id")),
     )
     op.create_index(op.f("ix_spot_checks_checked_by"), "spot_checks", ["checked_by"], unique=False)
-    op.create_index(op.f("ix_spot_checks_job_id"), "spot_checks", ["job_id"], unique=False)
     op.create_table(
         "verification_results",
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
@@ -1019,7 +1024,6 @@ def downgrade() -> None:
     op.drop_table("evidence_references")
     op.drop_table("criterion_scores")
     op.drop_table("verification_results")
-    op.drop_index(op.f("ix_spot_checks_job_id"), table_name="spot_checks")
     op.drop_index(op.f("ix_spot_checks_checked_by"), table_name="spot_checks")
     op.drop_table("spot_checks")
     op.drop_index(op.f("ix_review_assignments_judge_id_job_id"), table_name="review_assignments")

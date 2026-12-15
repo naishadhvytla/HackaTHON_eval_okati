@@ -1,28 +1,57 @@
-"""Evaluation job repository: idempotent creation and leased claiming (ADR-0002, TC-08, NFR-04).
+"""Evaluation job repository: create, claim and budget (ADR-0002, TC-08, NFR-04, BD-14).
 
 ``create_job`` inserts with ON CONFLICT DO NOTHING on the idempotency key. A repeated trigger
 gets the existing job back and never creates a duplicate.
 
 ``claim_next_job`` takes one PENDING job whose lease is free or has expired. It uses
-``SELECT ... FOR UPDATE SKIP LOCKED``, so concurrent workers never take the same job. When an
-expired lease is taken over, the recovery is counted. The worker routes a job to review once
-recoveries run out (RECOVERY_EXHAUSTED).
+``SELECT ... FOR UPDATE SKIP LOCKED``, so concurrent workers never take the same job. Taking over
+an expired lease counts as a recovery. After ``MAX_RECOVERIES`` the worker stops trying and sends
+the job to review (RECOVERY_EXHAUSTED).
 """
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Final
 
-from sqlalchemy import literal, or_, select, update
+from sqlalchemy import func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.db.models import evaluation_jobs
-from app.domain.states import JobState
+from app.db.models import evaluation_jobs, evaluation_packages, hackathons, rubrics, submissions
+from app.domain.states import JobState, SubmissionState
+
+MAX_RECOVERIES: Final = 2
 
 jobs = evaluation_jobs.c
 # Sent as a literal, not a bind parameter: with a parameter, a cached plan cannot use the
 # partial index on PENDING jobs.
 _PENDING = literal(JobState.PENDING.value, literal_execute=True)
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimedJob:
+    """A job leased to one worker. ``worker_id`` is unique to this claim, not to the process."""
+
+    id: uuid.UUID
+    submission_id: uuid.UUID
+    package_id: uuid.UUID
+    recoveries: int
+    worker_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class JobContext:
+    """What a worker needs to know about a claimed job."""
+
+    submission_state: SubmissionState
+    hackathon_id: uuid.UUID
+    budget_cap: Decimal | None
+    package_json: str
+    package_hash: str
+    prompt_version: str
+    rubric_version: str
 
 
 async def create_job(
@@ -50,10 +79,10 @@ async def create_job(
 
 async def claim_next_job(
     connection: AsyncConnection, *, worker_id: str, now: datetime, lease: timedelta
-) -> uuid.UUID | None:
+) -> ClaimedJob | None:
     """Lease the oldest claimable PENDING job to ``worker_id``, or return None if there is none."""
     candidate = await connection.execute(
-        select(jobs.id, jobs.locked_until)
+        select(jobs.id, jobs.submission_id, jobs.package_id, jobs.recoveries, jobs.locked_until)
         .where(jobs.state == _PENDING)
         .where(or_(jobs.locked_until.is_(None), jobs.locked_until < now))
         .order_by(jobs.created_at, jobs.id)
@@ -63,16 +92,71 @@ async def claim_next_job(
     row = candidate.first()
     if row is None:
         return None
-    recovered = 1 if row.locked_until is not None else 0
+    recoveries = row.recoveries + (0 if row.locked_until is None else 1)
     await connection.execute(
         update(evaluation_jobs)
         .where(jobs.id == row.id)
         .values(
-            locked_until=now + lease,
-            locked_by=worker_id,
-            recoveries=jobs.recoveries + recovered,
-            updated_at=now,
+            locked_until=now + lease, locked_by=worker_id, recoveries=recoveries, updated_at=now
         )
     )
-    job_id: uuid.UUID = row.id
-    return job_id
+    return ClaimedJob(row.id, row.submission_id, row.package_id, recoveries, worker_id)
+
+
+async def load_context(connection: AsyncConnection, job: ClaimedJob) -> JobContext:
+    """Read the job's submission, package and rubric, and lock its hackathon's budget.
+
+    The lock lasts until the transaction ends, so two workers cannot both spend the last of a
+    budget: the second one waits, then sees the first one's reserved estimate.
+    """
+    result = await connection.execute(
+        select(
+            submissions.c.state,
+            hackathons.c.id,
+            hackathons.c.budget_cap,
+            evaluation_packages.c.package_json,
+            evaluation_packages.c.package_hash,
+            evaluation_packages.c.prompt_version,
+            rubrics.c.version,
+        )
+        .select_from(evaluation_packages)
+        .join(submissions, submissions.c.id == evaluation_packages.c.submission_id)
+        .join(hackathons, hackathons.c.id == submissions.c.hackathon_id)
+        .join(rubrics, rubrics.c.id == evaluation_packages.c.rubric_id)
+        .where(evaluation_packages.c.id == job.package_id)
+        .with_for_update(of=hackathons, key_share=True)
+    )
+    state, hackathon_id, cap, package_json, package_hash, prompt_version, rubric = result.one()
+    return JobContext(
+        submission_state=SubmissionState(state),
+        hackathon_id=hackathon_id,
+        budget_cap=cap,
+        package_json=package_json,
+        package_hash=package_hash,
+        prompt_version=prompt_version,
+        rubric_version=rubric,
+    )
+
+
+async def hackathon_spending(
+    connection: AsyncConnection, hackathon_id: uuid.UUID
+) -> Decimal | None:
+    """Actual costs plus the estimates of running jobs. None if any job's cost is unknown."""
+    result = await connection.execute(
+        select(func.sum(jobs.cost), func.bool_or(jobs.cost.is_(None)))
+        .join(submissions, submissions.c.id == jobs.submission_id)
+        .where(submissions.c.hackathon_id == hackathon_id)
+    )
+    total, unknown = result.one()
+    return None if unknown else total
+
+
+async def reserve_cost(
+    connection: AsyncConnection, job: ClaimedJob, estimate: Decimal | None
+) -> None:
+    """Add the estimate to the job's cost. A recovered job may be billed twice, so it adds up."""
+    await connection.execute(
+        update(evaluation_jobs)
+        .where(jobs.id == job.id)
+        .values(cost=None if estimate is None else jobs.cost + estimate)
+    )

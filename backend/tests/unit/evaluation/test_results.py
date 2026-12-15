@@ -4,6 +4,11 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
+
+from app.audit.chain import AuditEvent, canonical_event_json
+from app.domain.states import JobState, SubmissionState
+from app.evaluation.adapters import FixtureEvaluator, Scripted
+from app.evaluation.orchestrator import EvaluationPolicy, evaluate
 from app.evaluation.results import (
     JobResult,
     blocked_by_budget,
@@ -12,11 +17,6 @@ from app.evaluation.results import (
     recovery_exhausted,
     unsupported,
 )
-
-from app.audit.chain import AuditEvent, canonical_event_json
-from app.domain.states import JobState, SubmissionState
-from app.evaluation.adapters import FixtureEvaluator, Scripted
-from app.evaluation.orchestrator import EvaluationPolicy, evaluate
 from app.evaluation.retry import RetryPolicy
 from app.evaluation.routing import Route
 from app.verification.outcomes import FailureKind

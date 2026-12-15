@@ -26,7 +26,7 @@ def _is_valid(run: EvaluatorRun) -> bool:
     return isinstance(run.outcome, Completed) and run.outcome.validation.is_valid
 
 
-def _summary(run: EvaluatorRun) -> dict[str, object]:
+def run_summary(run: EvaluatorRun) -> dict[str, object]:
     """Outcome names only. Model text never enters the audit log."""
     outcome = run.outcome
     return {
@@ -86,7 +86,7 @@ class JobResult:
             "d": comparison.d if comparison else None,
             "final_score": self.routing.final_score,
             "method": self.routing.method,
-            "evaluators": {"A": _summary(self.run_a), "B": _summary(self.run_b)},
+            "evaluators": {"A": run_summary(self.run_a), "B": run_summary(self.run_b)},
             "boundary": self.boundary,
             "note": self.note,
         }

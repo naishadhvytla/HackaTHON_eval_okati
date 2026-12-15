@@ -283,6 +283,8 @@ evaluation_jobs = Table(
     Column("idempotency_key", Text, nullable=False, unique=True),
     Column("state", Text, nullable=False, server_default=JobState.PENDING.value),
     Column("recoveries", Integer, nullable=False, server_default="0"),
+    # US dollars: the estimate while the job runs, then the actual cost. NULL means unknown.
+    Column("cost", Numeric(asdecimal=True), server_default="0"),
     _ts("locked_until", nullable=True, now=False),
     Column("locked_by", Text),
     _ts("created_at"),
@@ -293,6 +295,7 @@ evaluation_jobs = Table(
         ["evaluation_packages.id", "evaluation_packages.submission_id"],
     ),
     CheckConstraint("recoveries >= 0", name="recoveries_not_negative"),
+    CheckConstraint("cost >= 0 AND cost < 'Infinity'::numeric", name="cost_range"),
     CheckConstraint("(locked_by IS NULL) = (locked_until IS NULL)", name="lease_has_owner"),
     # Serves claim_next_job: waiting jobs only, oldest first.
     Index(
@@ -318,6 +321,7 @@ evaluations = Table(
     Column("failure_kind", Text),
     Column("raw_output", JSON(none_as_null=True)),
     Column("attempts", JSON, nullable=False, server_default="[]"),
+    Column("gates", JSON, nullable=False, server_default="[]"),  # which gates failed, and why
     Column("reported_total", Numeric(asdecimal=True)),
     Column("server_total", Numeric(asdecimal=True)),
     Column("suspected_injection", Boolean, nullable=False, server_default="false"),
@@ -340,7 +344,9 @@ evaluations = Table(
         name="totals_only_when_valid",
     ),
     CheckConstraint(
-        "server_total BETWEEN 0 AND 100 AND reported_total BETWEEN 0 AND 100", name="total_range"
+        # Gate 7 accepts a reported total up to 0.01 away from the server's.
+        "server_total BETWEEN 0 AND 100 AND abs(reported_total - server_total) <= 0.01",
+        name="total_range",
     ),
 )
 criterion_scores = Table(
@@ -442,7 +448,7 @@ spot_checks = Table(
     "spot_checks",
     m,
     _pk(),
-    _fk("job_id", "evaluation_jobs.id"),
+    Column("job_id", Uuid, ForeignKey("evaluation_jobs.id"), nullable=False, unique=True),
     Column("method", Text, nullable=False),
     Column("share", Numeric(asdecimal=True), nullable=False),
     Column("outcome", Text),
