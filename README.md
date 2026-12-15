@@ -5,7 +5,7 @@ Dual Lens scores each hackathon submission with **two independent LLM evaluators
 - A result is auto-finalized only when both outputs are valid, nothing is flagged, no single criterion differs too much, and the two totals are within **5.00 marks** of each other.
 - Every other case goes to a human judge.
 
-**Status:** Phase 2 complete (evaluators, prompts and gateway). See [`docs/PLAN.md`](docs/PLAN.md).
+**Status:** Phase 3 complete (database, worker and audit log). See [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Prerequisites (Windows)
 
@@ -14,7 +14,7 @@ Dual Lens scores each hackathon submission with **two independent LLM evaluators
 | [uv](https://docs.astral.sh/uv/) | 0.12 or later | Installs and manages Python 3.12 for the backend |
 | Node.js | 24.15 or later | For the Next.js frontend (Vitest 5 and jsdom 31 need it) |
 | Git | any recent | |
-| Docker Desktop | any recent | From Phase 3, for the local Postgres used by integration tests |
+| Docker Desktop | any recent | For the local Postgres |
 
 ## Setup (PowerShell)
 
@@ -37,6 +37,48 @@ Dual Lens scores each hackathon submission with **two independent LLM evaluators
    ```
 
 Tests and demo mode use recorded evaluator outputs, so they need no API key.
+
+## Database and worker
+
+1. **Start Postgres.** Set `POSTGRES_PASSWORD` in `.env` first.
+
+   ```powershell
+   docker compose up -d db
+   ```
+
+2. **Run every test, including the database tests.** They rebuild a separate database, `dual_lens_test`, and never touch any other.
+
+   ```powershell
+   cd backend; uv run pytest -m "integration or not integration"
+   ```
+
+3. **Create the tables.** Migrations run as the database owner.
+
+   ```powershell
+   $env:DATABASE_URL = "postgresql+asyncpg://dual_lens:YOUR_PASSWORD@127.0.0.1:5432/dual_lens"
+   ```
+
+   ```powershell
+   cd backend; uv run alembic upgrade head
+   ```
+
+4. **Create a login for the application.** The migration creates the role `dual_lens_app`, which cannot change history. In production the worker refuses any stronger login. Run this SQL as the owner, then put that login in `DATABASE_URL` in `.env`:
+
+   ```sql
+   CREATE ROLE dual_lens_login LOGIN PASSWORD 'choose-one' IN ROLE dual_lens_app;
+   ```
+
+5. **Run the worker.** It calls the real evaluators, so it needs `EVALUATOR_MODE=live` and the gateway settings.
+
+   ```powershell
+   cd backend; uv run python -m worker
+   ```
+
+6. **Check the audit log.** Keep the anchor it prints somewhere else, and pass it to a later check with `--anchor`.
+
+   ```powershell
+   cd backend; uv run python -m scripts.audit_check
+   ```
 
 ## Repository layout
 

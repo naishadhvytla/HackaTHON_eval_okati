@@ -6,6 +6,8 @@
 
 ## Infrastructure blocker
 
+**Resolved on 15 Dec 2026.** Docker Desktop was installed and Postgres 16.16 runs locally, so the integration tests run and nothing below is reported as "not run" any more. The text is kept as the record of the plan.
+
 Docker is not installed (DEC-26), and no local Postgres exists. Running the embedded `pgserver` package was refused by the session's permission check. The phase therefore splits into two parts.
 
 1. **Parts that need no database.** These are built and proven now, with 100% branch coverage where they are pure:

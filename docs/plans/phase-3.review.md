@@ -45,3 +45,36 @@ Still open, for Phase 4: M7 (state transitions), M9 (helpers for per-user polici
 | M9 | RLS will interfere with the trigger lookups. | Use SECURITY DEFINER helpers with a pinned `search_path` (Phase 4). |
 | M10 | ON DELETE behaviour should be explicit. | Use RESTRICT for references into append-only data. Plan user anonymisation, and CASCADE only for profiles and roles. |
 | L1 to L7 | Lease times, env.py options, UUID v7, downgrade, identifier lengths, enum check drift, the `sa` column name. | Use `clock_timestamp()` for leases. Add `compare_type` and `compare_server_default` in `env.py`. Add a test that identifiers stay within 63 characters. Add a test that the check constraints match the enums (it exists). |
+
+# Second review round: worker, persistence and audit
+
+Four reviewers read commit `7a5aac5` on 15 Dec 2026: `database-reviewer`, `silent-failure-hunter`, `security-reviewer` and `python-reviewer`. None found anything critical.
+
+## Fixed
+
+| Found by | Finding | Fix |
+|---|---|---|
+| all four | A result that could not be saved was thrown away and both evaluators ran again. A pair more than 5 marks apart could have come back closer (BR-09), and some jobs could have looped forever. | The same result is saved again for up to 30 s, then the job goes to review without a score. Sending a job to review now always works, whatever happened to its submission. |
+| silent failures | One job that could not be prepared rolled back its own claim, stayed first in the queue and blocked it. | The claim is committed on its own. A job that cannot be prepared goes to review. |
+| security | Nothing in the schema limited a submission to one evaluation. | One job per submission, enforced by the database (DEC-73). |
+| security | Nothing made the application use the limited database role. | The worker checks its login and refuses a stronger one in production (DEC-63). A test runs a whole job with only that role. |
+| security | Supabase's `service_role` kept full access to the tables. | Revoked. The application never uses that API for tables. |
+| security | No limit on the size of an evaluator's answer; a gateway's model name could make saving fail. | 100,000-character limit at gate 1; the model name is made storable (DEC-64). |
+| security, silent failures | The audit check passed an emptied or shortened log, and reported a database outage with the same exit code as tampering. | It reports finished jobs without an event, prints and accepts an anchor (DEC-74), and has its own exit code for "could not be checked". |
+| database, Python | An empty spot-check draw could be repeated, and a draw could miss jobs that were still running. | The draw itself is recorded, and it waits for every job (DEC-71). |
+| Python | `start_evaluation` created the job before its checks. A caller that caught the error and still committed would have left a job behind. | Every check comes first. |
+| database, security | Lease times used each worker's own clock. | They use the database's clock. |
+| database | A rubric could be superseded while an evaluation was starting. | The rubric is locked during the start. |
+| database | Approval did not check the total of the criteria. | The database refuses a rubric that does not total exactly 100. |
+| Python | A cost test could not fail, test modules imported from each other, and log setup was untested. | Real token counts, shared helpers in `tests/support/`, and new assertions. |
+
+## Not accepted
+
+- **"The budget and submission locks do not lock" (security).** The report read `with_for_update(key_share=True)` as `FOR KEY SHARE`. SQLAlchemy sends `FOR NO KEY UPDATE`, which does make the second transaction wait. The other two reviewers said so, the generated SQL shows it, and `test_a_second_job_waits_while_the_first_checks_the_budget` now proves it.
+- **Keeping raw outputs in a separate table before routing (security).** Saving the same result again covers everything except a worker that stops or a long outage. DEC-73 records that residual risk.
+
+## Left for later
+
+- **Phase 4:** approving a rubric must lock it before reading its criteria for the fingerprint. An evaluation must not be started after the spot-check sample is drawn. Also M7, M9 and M10 from the first round.
+- **Phase 8:** store audit anchors automatically outside the database.
+
