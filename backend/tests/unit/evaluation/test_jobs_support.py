@@ -5,7 +5,12 @@ from decimal import Decimal
 import pytest
 
 from app.config import ModelPrice
-from app.evaluation.budget import BudgetCheck, budget_allows, estimate_job_cost
+from app.evaluation.budget import (
+    BudgetCheck,
+    actual_cost,
+    budget_allows,
+    estimate_job_cost,
+)
 from app.evaluation.idempotency import job_key
 
 KEY_PARTS = {
@@ -79,3 +84,24 @@ def test_budget_check(
     assert isinstance(check, BudgetCheck)
     assert check.allowed is allowed
     assert reason in check.reason
+
+
+def test_unknown_earlier_spending_blocks_a_capped_hackathon() -> None:
+    check = budget_allows(spent=None, estimate=Decimal(1), cap=Decimal(10))
+    assert not check.allowed
+    assert "BUDGET_CAP" in check.reason
+    assert budget_allows(spent=None, estimate=Decimal(1), cap=None).allowed
+
+
+def test_actual_cost_uses_token_counts_and_the_worst_case_when_they_are_missing() -> None:
+    # A answered with known counts: (1,000 * 3 + 100 * 15) / 1e6 = 0.0045.
+    # B timed out, and may still be billed: (10,000 * 1 + 2,000 * 4) / 1e6 = 0.018.
+    cost = actual_cost(
+        [("model-a", 1_000, 100), ("model-b", None, None)], prompt_chars=40_000, prices=PRICES
+    )
+    assert cost == Decimal("0.0225")
+
+
+def test_actual_cost_is_unknown_without_a_price_and_zero_without_calls() -> None:
+    assert actual_cost([("x", 1, 1)], prompt_chars=4, prices=PRICES) is None
+    assert actual_cost([], prompt_chars=4, prices=PRICES) == 0

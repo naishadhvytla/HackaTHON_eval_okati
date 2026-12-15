@@ -134,3 +134,20 @@ def test_errors_never_echo_the_input() -> None:
     result = parse_evaluator_output(to_json(data))
     assert not result.ok
     assert all("SECRET" not in error for error in result.errors)
+
+
+@pytest.mark.parametrize("escape", ["\\u0000", "\\ud800"])
+@pytest.mark.parametrize("field", ["justification", "feedback", "overall_feedback"])
+def test_text_that_cannot_be_stored_fails_the_schema_gate(field: str, escape: str) -> None:
+    # NUL and half a surrogate pair are legal JSON escapes, but no UTF-8 database can hold them.
+    raw = raw_output(A82)
+    broken = raw.replace(f'"{field}": "', f'"{field}": "{escape}', 1)
+    assert broken != raw
+    result = parse_evaluator_output(broken)
+    assert not result.ok
+    assert [e.rsplit(":", 1)[1] for e in result.errors] == ["value_error"]
+
+
+def test_a_complete_surrogate_pair_is_ordinary_text() -> None:
+    raw = raw_output(A82).replace('"feedback": "', '"feedback": "\\ud83d\\ude00', 1)
+    assert parse_evaluator_output(raw).ok

@@ -6,9 +6,9 @@ score must be a ``Decimal`` instance, never a float, bool or string (DEC-33).
 """
 
 from decimal import Decimal, DecimalException
-from typing import Final, Self
+from typing import Annotated, Final, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from app.verification.numeric import exact_sum
 
@@ -73,6 +73,21 @@ class Rubric(BaseModel):
         return {c.criterion_id: c for c in self.criteria}
 
 
+def _storable(value: str) -> str:
+    """Refuse NUL and half a surrogate pair: legal in JSON, but no UTF-8 database can hold them.
+
+    Such an output fails gate 1, rather than failing later, when the result is saved (DEC-64).
+    """
+    if "\x00" in value:
+        msg = "text contains NUL"
+        raise ValueError(msg)
+    value.encode("utf-8")  # raises UnicodeEncodeError, which is a ValueError
+    return value
+
+
+type ModelText = Annotated[str, AfterValidator(_storable)]
+
+
 class CriterionAssessment(BaseModel):
     """One evaluator's assessment of one criterion (FR-08)."""
 
@@ -82,11 +97,11 @@ class CriterionAssessment(BaseModel):
     criterion_id: str = Field(pattern=_CRITERION_ID_PATTERN)
     # NaN and Infinity are let through on purpose, so that gate 4 can report them (DEC-46).
     score: Decimal = Field(allow_inf_nan=True)
-    evidence_refs: tuple[str, ...] = Field(strict=False)
+    evidence_refs: tuple[ModelText, ...] = Field(strict=False)
     insufficient_evidence: bool
-    insufficient_evidence_reason: str | None
-    justification: str
-    feedback: str
+    insufficient_evidence_reason: ModelText | None
+    justification: ModelText
+    feedback: ModelText
 
 
 class EvaluatorOutput(BaseModel):
@@ -94,11 +109,11 @@ class EvaluatorOutput(BaseModel):
 
     model_config = _MODEL_CONFIG
 
-    rubric_version: str
+    rubric_version: ModelText
     criteria: tuple[CriterionAssessment, ...] = Field(strict=False)
-    overall_feedback: str
-    strengths: tuple[str, ...] = Field(strict=False)
-    improvements: tuple[str, ...] = Field(strict=False)
+    overall_feedback: ModelText
+    strengths: tuple[ModelText, ...] = Field(strict=False)
+    improvements: tuple[ModelText, ...] = Field(strict=False)
     reported_total: Decimal = Field(allow_inf_nan=True)
     suspected_injection: bool
-    injection_reason: str | None
+    injection_reason: ModelText | None
