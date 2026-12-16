@@ -39,8 +39,26 @@ def test_append_only_tables_reject_update_delete_and_truncate(
     sql = _offline(monkeypatch, "up")
     assert "CREATE FUNCTION forbid_change()" in sql
     for table in APPEND_ONLY:
-        assert f"CREATE TRIGGER {table}_append_only BEFORE UPDATE OR DELETE ON {table}" in sql
+        refused = "DELETE" if table == "evaluation_packages" else "UPDATE OR DELETE"
+        assert f"CREATE TRIGGER {table}_append_only BEFORE {refused} ON {table}" in sql
         assert f"CREATE TRIGGER {table}_no_truncate BEFORE TRUNCATE ON {table}" in sql
+
+
+def test_the_only_history_that_can_change_is_the_text_of_a_package(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SEC-10 needs this one exception. test_retention.py proves how narrow it is."""
+    sql = _offline(monkeypatch, "up")
+    assert (
+        "CREATE TRIGGER evaluation_packages_text BEFORE INSERT OR UPDATE ON evaluation_packages "
+        "FOR EACH ROW EXECUTE FUNCTION guard_package()"
+    ) in sql
+    grants = re.findall(r"GRANT ([A-Z, ]+) ON (\w+) TO dual_lens_app", sql)
+    granted = {table: rights for rights, table in grants}
+    assert {granted[table] for table in APPEND_ONLY} == {"SELECT, INSERT"}
+    assert re.findall(r"GRANT UPDATE \((.+)\) ON (\w+)", sql) == [
+        ("package_json", "evaluation_packages")
+    ]
 
 
 def test_approved_rubrics_and_their_criteria_are_guarded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -62,5 +80,7 @@ def test_downgrade_removes_everything(monkeypatch: pytest.MonkeyPatch) -> None:
     sql = _offline(monkeypatch, "down")
     dropped = set(re.findall(r"DROP TABLE (\w+)", sql))
     assert set(Base.metadata.tables) <= dropped
-    for function in ("forbid_change", "guard_rubric", "guard_rubric_criteria", "guard_audit_chain"):
+    created = re.findall(r"CREATE FUNCTION (\w+)\(", _offline(monkeypatch, "up"))
+    assert "guard_submission" in created
+    for function in created:
         assert f"DROP FUNCTION IF EXISTS {function}()" in sql

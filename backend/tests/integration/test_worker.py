@@ -283,7 +283,10 @@ async def _start_but_commit_after_an_error(engine: AsyncEngine, seed: Seed) -> N
 
 @pytest.mark.parametrize(
     "before",
-    ["UPDATE submissions SET state = 'DRAFT'", "UPDATE rubrics SET state = 'SUPERSEDED'"],
+    [
+        "UPDATE submissions SET state = 'UNDER_EVALUATION'",
+        "UPDATE rubrics SET state = 'SUPERSEDED'",
+    ],
 )
 async def test_a_refused_start_never_leaves_a_job_behind(engine: AsyncEngine, before: str) -> None:
     """Only a SUBMITTED submission with the approved rubric can be evaluated."""
@@ -395,16 +398,20 @@ async def test_a_brief_database_problem_does_not_call_the_evaluators_again(
 
 @pytest.mark.parametrize(
     ("moved_to", "ends_as"),
-    [("UNSUPPORTED", "PENDING_HUMAN_REVIEW"), ("FINALIZED", "FINALIZED")],
+    [
+        (["UNSUPPORTED"], "PENDING_HUMAN_REVIEW"),
+        (["PENDING_HUMAN_REVIEW", "FINALIZED"], "FINALIZED"),
+    ],
 )
 async def test_a_result_that_can_never_be_stored_goes_to_review_and_is_not_rerun(
-    engine: AsyncEngine, moved_to: str, ends_as: str
+    engine: AsyncEngine, moved_to: list[str], ends_as: str
 ) -> None:
     """Re-running it could turn a pair more than 5 marks apart into a closer one (BR-09)."""
     await ready(engine)
 
     async def move() -> None:
-        await change(engine, "UPDATE submissions SET state = :s", s=moved_to)
+        for state in moved_to:
+            await change(engine, "UPDATE submissions SET state = :s", s=state)
 
     a = Evaluator("model-a", raw_output(A82), before=move)
     worker = config("", "", evaluators=(a, Evaluator("model-b", raw_output(B85))))

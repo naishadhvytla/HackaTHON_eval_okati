@@ -20,6 +20,16 @@ from app.package.hashing import canonical_json, package_hash, rubric_fingerprint
 from app.package.models import FrozenPackage
 from tests.support.builders import sample_package
 
+# What a team types in (FR-04). Invented, like everything else here.
+DETAILS = {
+    "title": "Synthetic project",
+    "abstract": "Shorter queues on campus.",
+    "alignment": "It answers the problem statement.",
+    "technologies": "Python, Postgres",
+    "github_url": "https://github.com/example/project",
+    "demo_url": "https://example.test/demo",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class Seed:
@@ -65,7 +75,7 @@ async def seed_package(
     )
     await connection.execute(
         insert(submissions).values(
-            id=seed.submission, hackathon_id=seed.hackathon, team_id=seed.team
+            id=seed.submission, hackathon_id=seed.hackathon, team_id=seed.team, **DETAILS
         )
     )
     await connection.execute(

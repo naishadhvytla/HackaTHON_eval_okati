@@ -11,6 +11,10 @@ hand-written:
 - A rubric is approved only if it totals exactly 100 (BR-01). After that, the rubric and its
   criteria cannot change, except to become SUPERSEDED (FR-03).
 - An audit row must continue the hash chain (FR-18).
+- A hackathon, rubric, submission and job start in their first state and move only as the state
+  machines in ``app.domain.states`` allow (a test compares them).
+- A submission and its files cannot change once it is submitted (FR-04). 180 days after release
+  its text can be deleted, and nothing else (SEC-10).
 - Row-level security is on everywhere and Supabase's API roles have no access.
 - The application connects as a member of ``dual_lens_app``. That role does not own the tables, so
   it can neither disable a trigger nor change history. The owner still could, and the hash chain
@@ -65,6 +69,143 @@ FORBID_CHANGE = """
 CREATE FUNCTION forbid_change() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
     RAISE EXCEPTION 'table % is append-only: % is not allowed', TG_TABLE_NAME, TG_OP
+        USING ERRCODE = 'restrict_violation';
+END
+$$;
+"""
+
+# The first argument is the first state. The others are the moves, such as 'DRAFT>SUBMITTED'.
+GUARD_STATE = """
+CREATE FUNCTION guard_state() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.state <> TG_ARGV[0] THEN
+            RAISE EXCEPTION 'a row in % must start as %, not %', TG_TABLE_NAME, TG_ARGV[0], NEW.state
+                USING ERRCODE = 'restrict_violation';
+        END IF;
+    ELSIF NEW.state <> OLD.state AND NOT (OLD.state || '>' || NEW.state) = ANY (TG_ARGV) THEN
+        RAISE EXCEPTION 'a row in % cannot move from % to %', TG_TABLE_NAME, OLD.state, NEW.state
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END
+$$;
+"""
+# A job stores only the states it rests in. Those between are in its audit event (DEC-66).
+MOVES = {
+    "hackathons": (
+        "DRAFT",
+        "DRAFT>PUBLISHED",
+        "PUBLISHED>SUBMISSIONS_CLOSED",
+        "SUBMISSIONS_CLOSED>EVALUATION",
+        "EVALUATION>COMPLETED",
+    ),
+    "rubrics": ("DRAFT", "DRAFT>APPROVED", "APPROVED>SUPERSEDED"),
+    "submissions": (
+        "DRAFT",
+        "DRAFT>SUBMITTED",
+        "SUBMITTED>UNDER_EVALUATION",
+        "UNDER_EVALUATION>AUTO_FINALIZED",
+        "UNDER_EVALUATION>PENDING_HUMAN_REVIEW",
+        "UNDER_EVALUATION>UNSUPPORTED",
+        "UNSUPPORTED>PENDING_HUMAN_REVIEW",
+        "PENDING_HUMAN_REVIEW>FINALIZED",
+        "AUTO_FINALIZED>RELEASED",
+        "FINALIZED>RELEASED",
+    ),
+    "evaluation_jobs": (
+        "PENDING",
+        "PENDING>AUTO_FINALIZED",
+        "PENDING>SENT_FOR_REVIEW",
+        "SENT_FOR_REVIEW>FINALIZED",
+    ),
+}
+
+# Once submitted, only the state moves on. Both times are set here: a release dated back would let
+# the text be deleted at once, and the time of deletion is the proof that it happened. CHECK
+# constraints make sure that all of the text goes, and only after a release.
+GUARD_SUBMISSION = """
+CREATE FUNCTION guard_submission() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+    may_change text[] := ARRAY['state', 'updated_at'];
+BEGIN
+    IF OLD.state = 'DRAFT' THEN
+        RETURN COALESCE(NEW, OLD);
+    END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.state = 'RELEASED' AND OLD.state <> 'RELEASED' THEN
+            NEW.released_at := now();
+            may_change := may_change || 'released_at'::text;
+        ELSIF OLD.released_at <= now() - interval '180 days'
+            AND OLD.raw_text_deleted_at IS NULL AND NEW.raw_text_deleted_at IS NOT NULL
+        THEN
+            NEW.raw_text_deleted_at := now();
+            may_change := may_change || ARRAY[
+                'raw_text_deleted_at', 'abstract', 'alignment', 'technologies', 'github_url',
+                'demo_url'];
+        END IF;
+        IF to_jsonb(NEW) - may_change = to_jsonb(OLD) - may_change THEN
+            RETURN NEW;
+        END IF;
+    END IF;
+    RAISE EXCEPTION 'submission % is locked', OLD.id USING ERRCODE = 'restrict_violation';
+END
+$$;
+"""
+
+# FOR SHARE waits for a submission that is being locked, and then sees the result.
+GUARD_SUBMISSION_FILES = """
+CREATE FUNCTION guard_submission_files() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+    parent uuid;
+    parent_state text;
+BEGIN
+    IF TG_OP = 'UPDATE' AND NEW.storage_path IS NULL
+        AND to_jsonb(NEW) - ARRAY['storage_path', 'original_name']
+            = to_jsonb(OLD) - ARRAY['storage_path', 'original_name']
+        AND EXISTS (
+            SELECT FROM public.submissions
+                WHERE id = OLD.submission_id AND released_at <= now() - interval '180 days')
+    THEN
+        RETURN NEW;
+    END IF;
+    FOR parent IN
+        SELECT DISTINCT s FROM unnest(ARRAY[OLD.submission_id, NEW.submission_id]) AS s
+            WHERE s IS NOT NULL ORDER BY s
+    LOOP
+        SELECT state INTO parent_state FROM public.submissions WHERE id = parent FOR SHARE;
+        IF parent_state IS DISTINCT FROM 'DRAFT' THEN
+            RAISE EXCEPTION 'submission % is locked', parent USING ERRCODE = 'restrict_violation';
+        END IF;
+    END LOOP;
+    IF TG_OP <> 'DELETE' AND NEW.storage_path IS NULL THEN
+        RAISE EXCEPTION 'a row in submission_files has no file'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN COALESCE(NEW, OLD);
+END
+$$;
+"""
+
+# The hash stays, so a copy of the package could still be checked against it.
+GUARD_PACKAGE = """
+CREATE FUNCTION guard_package() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.package_json IS NULL THEN
+            RAISE EXCEPTION 'a new row in evaluation_packages has no package'
+                USING ERRCODE = 'restrict_violation';
+        END IF;
+        RETURN NEW;
+    ELSIF NEW.package_json IS NULL
+        AND to_jsonb(NEW) - 'package_json' = to_jsonb(OLD) - 'package_json'
+        AND EXISTS (
+            SELECT FROM public.submissions
+                WHERE id = OLD.submission_id AND released_at <= now() - interval '180 days')
+    THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'table evaluation_packages is append-only until its text is due for deletion'
         USING ERRCODE = 'restrict_violation';
 END
 $$;
@@ -181,18 +322,52 @@ $$;
 """
 
 
-def _trigger(name: str, when: str, table: str, function: str, *, each: str = "ROW") -> None:
+FUNCTIONS = {
+    "forbid_change": FORBID_CHANGE,
+    "guard_state": GUARD_STATE,
+    "guard_rubric": GUARD_RUBRIC,
+    "guard_rubric_criteria": GUARD_RUBRIC_CRITERIA,
+    "guard_submission": GUARD_SUBMISSION,
+    "guard_submission_files": GUARD_SUBMISSION_FILES,
+    "guard_package": GUARD_PACKAGE,
+    "guard_audit_chain": GUARD_AUDIT_CHAIN,
+}
+
+
+def _trigger(
+    name: str, when: str, table: str, function: str, *args: str, each: str = "ROW"
+) -> None:
+    given = ", ".join(f"'{arg}'" for arg in args)
     op.execute(
-        f"CREATE TRIGGER {name} {when} ON {table} FOR EACH {each} EXECUTE FUNCTION {function}()"
+        f"CREATE TRIGGER {name} {when} ON {table} "
+        f"FOR EACH {each} EXECUTE FUNCTION {function}({given})"
     )
     op.execute(f"ALTER TABLE {table} ENABLE ALWAYS TRIGGER {name}")
 
 
 def _create_triggers() -> None:
-    for function in (FORBID_CHANGE, GUARD_RUBRIC, GUARD_RUBRIC_CRITERIA, GUARD_AUDIT_CHAIN):
+    for function in FUNCTIONS.values():
         op.execute(function)
     for table in APPEND_ONLY:
-        _trigger(f"{table}_append_only", "BEFORE UPDATE OR DELETE", table, "forbid_change")
+        when = "BEFORE DELETE" if table == "evaluation_packages" else "BEFORE UPDATE OR DELETE"
+        _trigger(f"{table}_append_only", when, table, "forbid_change")
+    _trigger(
+        "evaluation_packages_text",
+        "BEFORE INSERT OR UPDATE",
+        "evaluation_packages",
+        "guard_package",
+    )
+    for table, moves in MOVES.items():
+        _trigger(f"{table}_state", "BEFORE INSERT OR UPDATE", table, "guard_state", *moves)
+    # A deleted job would make room for a second evaluation (BR-09).
+    _trigger("evaluation_jobs_no_delete", "BEFORE DELETE", "evaluation_jobs", "forbid_change")
+    _trigger("submissions_lock", "BEFORE UPDATE OR DELETE", "submissions", "guard_submission")
+    _trigger(
+        "submission_files_lock",
+        "BEFORE INSERT OR UPDATE OR DELETE",
+        "submission_files",
+        "guard_submission_files",
+    )
     for table in (*APPEND_ONLY, "rubrics", "rubric_criteria"):
         _trigger(
             f"{table}_no_truncate", "BEFORE TRUNCATE", table, "forbid_change", each="STATEMENT"
@@ -220,6 +395,8 @@ def _set_access() -> None:
         op.execute(
             f"CREATE POLICY {table}_app ON {table} TO dual_lens_app USING (true) WITH CHECK (true)"
         )
+    # Its trigger allows one change only: deleting the text when it is due.
+    op.execute("GRANT UPDATE (package_json) ON evaluation_packages TO dual_lens_app")
     op.execute(CLOSE_PUBLIC_API)
 
 
@@ -271,7 +448,10 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.ForeignKeyConstraint(
-            ["changed_by"], ["users.id"], name=op.f("fk_config_changes_changed_by_users")
+            ["changed_by"],
+            ["users.id"],
+            name=op.f("fk_config_changes_changed_by_users"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_config_changes")),
     )
@@ -286,6 +466,7 @@ def upgrade() -> None:
         sa.Column("problem_statement", sa.Text(), nullable=False),
         sa.Column("owner_id", sa.Uuid(), nullable=False),
         sa.Column("state", sa.Text(), server_default="DRAFT", nullable=False),
+        sa.Column("starts_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("submission_deadline", sa.DateTime(timezone=True), nullable=True),
         sa.Column("min_team_size", sa.Integer(), server_default="1", nullable=False),
         sa.Column("max_team_size", sa.Integer(), server_default="4", nullable=False),
@@ -308,6 +489,10 @@ def upgrade() -> None:
             name=op.f("ck_hackathons_budget_cap_range"),
         ),
         sa.CheckConstraint(
+            "state = 'DRAFT' OR (starts_at IS NOT NULL AND submission_deadline IS NOT NULL)",
+            name=op.f("ck_hackathons_published_with_dates"),
+        ),
+        sa.CheckConstraint(
             "state IN ('DRAFT', 'PUBLISHED', 'SUBMISSIONS_CLOSED', 'EVALUATION', 'COMPLETED')",
             name=op.f("ck_hackathons_state_valid"),
         ),
@@ -315,8 +500,14 @@ def upgrade() -> None:
             "min_team_size >= 1 AND max_team_size >= min_team_size",
             name=op.f("ck_hackathons_team_size"),
         ),
+        sa.CheckConstraint(
+            "submission_deadline > starts_at", name=op.f("ck_hackathons_deadline_after_start")
+        ),
         sa.ForeignKeyConstraint(
-            ["owner_id"], ["users.id"], name=op.f("fk_hackathons_owner_id_users")
+            ["owner_id"],
+            ["users.id"],
+            name=op.f("fk_hackathons_owner_id_users"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_hackathons")),
     )
@@ -341,7 +532,10 @@ def upgrade() -> None:
             name=op.f("ck_notification_outbox_status_valid"),
         ),
         sa.ForeignKeyConstraint(
-            ["recipient_id"], ["users.id"], name=op.f("fk_notification_outbox_recipient_id_users")
+            ["recipient_id"],
+            ["users.id"],
+            name=op.f("fk_notification_outbox_recipient_id_users"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_notification_outbox")),
     )
@@ -370,7 +564,10 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name=op.f("fk_user_profiles_user_id_users")
+            ["user_id"],
+            ["users.id"],
+            name=op.f("fk_user_profiles_user_id_users"),
+            ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("user_id", name=op.f("pk_user_profiles")),
     )
@@ -390,10 +587,13 @@ def upgrade() -> None:
             name=op.f("ck_user_roles_role_valid"),
         ),
         sa.ForeignKeyConstraint(
-            ["granted_by"], ["users.id"], name=op.f("fk_user_roles_granted_by_users")
+            ["granted_by"],
+            ["users.id"],
+            name=op.f("fk_user_roles_granted_by_users"),
+            ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name=op.f("fk_user_roles_user_id_users")
+            ["user_id"], ["users.id"], name=op.f("fk_user_roles_user_id_users"), ondelete="CASCADE"
         ),
         sa.PrimaryKeyConstraint("user_id", "role", name=op.f("pk_user_roles")),
     )
@@ -414,12 +614,16 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.ForeignKeyConstraint(
-            ["accepted_by"], ["users.id"], name=op.f("fk_benchmark_runs_accepted_by_users")
+            ["accepted_by"],
+            ["users.id"],
+            name=op.f("fk_benchmark_runs_accepted_by_users"),
+            ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
             ["hackathon_id"],
             ["hackathons.id"],
             name=op.f("fk_benchmark_runs_hackathon_id_hackathons"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_benchmark_runs")),
     )
@@ -452,10 +656,16 @@ def upgrade() -> None:
             "state IN ('DRAFT', 'APPROVED', 'SUPERSEDED')", name=op.f("ck_rubrics_state_valid")
         ),
         sa.ForeignKeyConstraint(
-            ["approved_by"], ["users.id"], name=op.f("fk_rubrics_approved_by_users")
+            ["approved_by"],
+            ["users.id"],
+            name=op.f("fk_rubrics_approved_by_users"),
+            ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["hackathon_id"], ["hackathons.id"], name=op.f("fk_rubrics_hackathon_id_hackathons")
+            ["hackathon_id"],
+            ["hackathons.id"],
+            name=op.f("fk_rubrics_hackathon_id_hackathons"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_rubrics")),
         sa.UniqueConstraint(
@@ -477,10 +687,16 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.ForeignKeyConstraint(
-            ["created_by"], ["users.id"], name=op.f("fk_teams_created_by_users")
+            ["created_by"],
+            ["users.id"],
+            name=op.f("fk_teams_created_by_users"),
+            ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["hackathon_id"], ["hackathons.id"], name=op.f("fk_teams_hackathon_id_hackathons")
+            ["hackathon_id"],
+            ["hackathons.id"],
+            name=op.f("fk_teams_hackathon_id_hackathons"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_teams")),
         sa.UniqueConstraint("hackathon_id", "name", name=op.f("uq_teams_hackathon_id_name")),
@@ -504,7 +720,10 @@ def upgrade() -> None:
             "max_marks > 0 AND max_marks <= 100", name=op.f("ck_rubric_criteria_max_marks_range")
         ),
         sa.ForeignKeyConstraint(
-            ["rubric_id"], ["rubrics.id"], name=op.f("fk_rubric_criteria_rubric_id_rubrics")
+            ["rubric_id"],
+            ["rubrics.id"],
+            name=op.f("fk_rubric_criteria_rubric_id_rubrics"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_rubric_criteria")),
         sa.UniqueConstraint(
@@ -520,9 +739,16 @@ def upgrade() -> None:
         sa.Column("hackathon_id", sa.Uuid(), nullable=False),
         sa.Column("team_id", sa.Uuid(), nullable=False),
         sa.Column("state", sa.Text(), server_default="DRAFT", nullable=False),
+        sa.Column("title", sa.Text(), nullable=True),
+        sa.Column("abstract", sa.Text(), nullable=True),
+        sa.Column("alignment", sa.Text(), nullable=True),
+        sa.Column("technologies", sa.Text(), nullable=True),
         sa.Column("github_url", sa.Text(), nullable=True),
+        sa.Column("demo_url", sa.Text(), nullable=True),
         sa.Column("consent_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("submitted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("released_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("raw_text_deleted_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
@@ -536,6 +762,20 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
+            "(state = 'RELEASED') = (released_at IS NOT NULL)",
+            name=op.f("ck_submissions_released_with_its_time"),
+        ),
+        sa.CheckConstraint(
+            "demo_url ~ '^https://[^/[:space:]]'", name=op.f("ck_submissions_demo_url_https")
+        ),
+        sa.CheckConstraint(
+            "github_url ~ '^https://[^/[:space:]]'", name=op.f("ck_submissions_github_url_https")
+        ),
+        sa.CheckConstraint(
+            "state = 'DRAFT' OR (btrim(coalesce(title, ''), E' \\t\\r\\n') <> '' AND (raw_text_deleted_at IS NOT NULL OR (btrim(coalesce(abstract, ''), E' \\t\\r\\n') <> '' AND btrim(coalesce(alignment, ''), E' \\t\\r\\n') <> '' AND btrim(coalesce(technologies, ''), E' \\t\\r\\n') <> '')))",
+            name=op.f("ck_submissions_submitted_with_details"),
+        ),
+        sa.CheckConstraint(
             "state = 'DRAFT' OR (submitted_at IS NOT NULL AND consent_at IS NOT NULL)",
             name=op.f("ck_submissions_submitted_with_consent"),
         ),
@@ -543,13 +783,21 @@ def upgrade() -> None:
             "state IN ('DRAFT', 'SUBMITTED', 'UNDER_EVALUATION', 'AUTO_FINALIZED', 'PENDING_HUMAN_REVIEW', 'UNSUPPORTED', 'FINALIZED', 'RELEASED')",
             name=op.f("ck_submissions_state_valid"),
         ),
+        sa.CheckConstraint(
+            "raw_text_deleted_at IS NULL OR (released_at IS NOT NULL AND abstract IS NULL AND alignment IS NULL AND technologies IS NULL AND github_url IS NULL AND demo_url IS NULL)",
+            name=op.f("ck_submissions_text_is_deleted_completely"),
+        ),
         sa.ForeignKeyConstraint(
-            ["hackathon_id"], ["hackathons.id"], name=op.f("fk_submissions_hackathon_id_hackathons")
+            ["hackathon_id"],
+            ["hackathons.id"],
+            name=op.f("fk_submissions_hackathon_id_hackathons"),
+            ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
             ["team_id", "hackathon_id"],
             ["teams.id", "teams.hackathon_id"],
             name=op.f("fk_submissions_team_id_hackathon_id_teams"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_submissions")),
         sa.UniqueConstraint("team_id", name=op.f("uq_submissions_team_id")),
@@ -559,6 +807,13 @@ def upgrade() -> None:
         "submissions",
         ["hackathon_id", "state"],
         unique=False,
+    )
+    op.create_index(
+        "ix_submissions_text_to_delete",
+        "submissions",
+        ["released_at", "id"],
+        unique=False,
+        postgresql_where=sa.text("raw_text_deleted_at IS NULL AND released_at IS NOT NULL"),
     )
     op.create_table(
         "team_members",
@@ -572,9 +827,13 @@ def upgrade() -> None:
             ["team_id", "hackathon_id"],
             ["teams.id", "teams.hackathon_id"],
             name=op.f("fk_team_members_team_id_hackathon_id_teams"),
+            ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name=op.f("fk_team_members_user_id_users")
+            ["user_id"],
+            ["users.id"],
+            name=op.f("fk_team_members_user_id_users"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("team_id", "user_id", name=op.f("pk_team_members")),
         sa.UniqueConstraint(
@@ -619,12 +878,16 @@ def upgrade() -> None:
             "previous_score BETWEEN 0 AND 100", name=op.f("ck_corrections_previous_score_range")
         ),
         sa.ForeignKeyConstraint(
-            ["corrected_by"], ["users.id"], name=op.f("fk_corrections_corrected_by_users")
+            ["corrected_by"],
+            ["users.id"],
+            name=op.f("fk_corrections_corrected_by_users"),
+            ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
             ["submission_id"],
             ["submissions.id"],
             name=op.f("fk_corrections_submission_id_submissions"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_corrections")),
     )
@@ -644,7 +907,17 @@ def upgrade() -> None:
         sa.Column("rubric_id", sa.Uuid(), nullable=False),
         sa.Column("package_hash", sa.Text(), nullable=False),
         sa.Column("prompt_version", sa.Text(), nullable=False),
-        sa.Column("package_json", sa.Text(), nullable=False),
+        sa.Column("package_json", sa.Text(), nullable=True),
+        sa.Column(
+            "issues", postgresql.JSONB(astext_type=sa.Text()), server_default="[]", nullable=False
+        ),
+        sa.Column("hidden_characters", sa.Integer(), server_default="0", nullable=False),
+        sa.Column(
+            "redactions",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default="{}",
+            nullable=False,
+        ),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
@@ -656,12 +929,16 @@ def upgrade() -> None:
             name=op.f("ck_evaluation_packages_hash_matches_package"),
         ),
         sa.ForeignKeyConstraint(
-            ["rubric_id"], ["rubrics.id"], name=op.f("fk_evaluation_packages_rubric_id_rubrics")
+            ["rubric_id"],
+            ["rubrics.id"],
+            name=op.f("fk_evaluation_packages_rubric_id_rubrics"),
+            ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
             ["submission_id"],
             ["submissions.id"],
             name=op.f("fk_evaluation_packages_submission_id_submissions"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_evaluation_packages")),
         sa.UniqueConstraint(
@@ -680,8 +957,8 @@ def upgrade() -> None:
         "submission_files",
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
         sa.Column("submission_id", sa.Uuid(), nullable=False),
-        sa.Column("storage_path", sa.Text(), nullable=False),
-        sa.Column("original_name", sa.Text(), nullable=False),
+        sa.Column("storage_path", sa.Text(), nullable=True),
+        sa.Column("original_name", sa.Text(), nullable=True),
         sa.Column("content_type", sa.Text(), nullable=False),
         sa.Column("size_bytes", sa.BigInteger(), nullable=False),
         sa.Column("sha256", sa.Text(), nullable=False),
@@ -695,12 +972,17 @@ def upgrade() -> None:
             "sha256 ~ '^[0-9a-f]{64}$'", name=op.f("ck_submission_files_sha256_format")
         ),
         sa.CheckConstraint(
+            "(storage_path IS NULL) = (original_name IS NULL)",
+            name=op.f("ck_submission_files_file_is_deleted_completely"),
+        ),
+        sa.CheckConstraint(
             "size_bytes > 0 AND size_bytes <= 10485760", name=op.f("ck_submission_files_size_limit")
         ),
         sa.ForeignKeyConstraint(
             ["submission_id"],
             ["submissions.id"],
             name=op.f("fk_submission_files_submission_id_submissions"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_submission_files")),
     )
@@ -751,11 +1033,13 @@ def upgrade() -> None:
             ["package_id", "submission_id"],
             ["evaluation_packages.id", "evaluation_packages.submission_id"],
             name=op.f("fk_evaluation_jobs_package_id_submission_id_evaluation_packages"),
+            ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
             ["submission_id"],
             ["submissions.id"],
             name=op.f("fk_evaluation_jobs_submission_id_submissions"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_evaluation_jobs")),
         sa.UniqueConstraint("idempotency_key", name=op.f("uq_evaluation_jobs_idempotency_key")),
@@ -822,7 +1106,10 @@ def upgrade() -> None:
             name=op.f("ck_evaluations_total_range"),
         ),
         sa.ForeignKeyConstraint(
-            ["job_id"], ["evaluation_jobs.id"], name=op.f("fk_evaluations_job_id_evaluation_jobs")
+            ["job_id"],
+            ["evaluation_jobs.id"],
+            name=op.f("fk_evaluations_job_id_evaluation_jobs"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_evaluations")),
         sa.UniqueConstraint("job_id", "evaluator", name=op.f("uq_evaluations_job_id_evaluator")),
@@ -858,9 +1145,13 @@ def upgrade() -> None:
             ["job_id"],
             ["evaluation_jobs.id"],
             name=op.f("fk_manual_reviews_job_id_evaluation_jobs"),
+            ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["judge_id"], ["users.id"], name=op.f("fk_manual_reviews_judge_id_users")
+            ["judge_id"],
+            ["users.id"],
+            name=op.f("fk_manual_reviews_judge_id_users"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_manual_reviews")),
         sa.UniqueConstraint("job_id", name=op.f("uq_manual_reviews_job_id")),
@@ -881,15 +1172,22 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.ForeignKeyConstraint(
-            ["assigned_by"], ["users.id"], name=op.f("fk_review_assignments_assigned_by_users")
+            ["assigned_by"],
+            ["users.id"],
+            name=op.f("fk_review_assignments_assigned_by_users"),
+            ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
             ["job_id"],
             ["evaluation_jobs.id"],
             name=op.f("fk_review_assignments_job_id_evaluation_jobs"),
+            ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["judge_id"], ["users.id"], name=op.f("fk_review_assignments_judge_id_users")
+            ["judge_id"],
+            ["users.id"],
+            name=op.f("fk_review_assignments_judge_id_users"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_review_assignments")),
         sa.UniqueConstraint(
@@ -925,10 +1223,16 @@ def upgrade() -> None:
         sa.Column("checked_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint("share > 0 AND share <= 1", name=op.f("ck_spot_checks_share_range")),
         sa.ForeignKeyConstraint(
-            ["checked_by"], ["users.id"], name=op.f("fk_spot_checks_checked_by_users")
+            ["checked_by"],
+            ["users.id"],
+            name=op.f("fk_spot_checks_checked_by_users"),
+            ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["job_id"], ["evaluation_jobs.id"], name=op.f("fk_spot_checks_job_id_evaluation_jobs")
+            ["job_id"],
+            ["evaluation_jobs.id"],
+            name=op.f("fk_spot_checks_job_id_evaluation_jobs"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_spot_checks")),
         sa.UniqueConstraint("job_id", name=op.f("uq_spot_checks_job_id")),
@@ -985,6 +1289,7 @@ def upgrade() -> None:
             ["job_id"],
             ["evaluation_jobs.id"],
             name=op.f("fk_verification_results_job_id_evaluation_jobs"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_verification_results")),
         sa.UniqueConstraint("job_id", name=op.f("uq_verification_results_job_id")),
@@ -1004,6 +1309,7 @@ def upgrade() -> None:
             ["evaluation_id"],
             ["evaluations.id"],
             name=op.f("fk_criterion_scores_evaluation_id_evaluations"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_criterion_scores")),
         sa.UniqueConstraint(
@@ -1021,6 +1327,7 @@ def upgrade() -> None:
             ["criterion_score_id"],
             ["criterion_scores.id"],
             name=op.f("fk_evidence_references_criterion_score_id_criterion_scores"),
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_evidence_references")),
         sa.UniqueConstraint(
@@ -1062,6 +1369,11 @@ def downgrade() -> None:
     op.drop_table("corrections")
     op.drop_index(op.f("ix_team_members_user_id_team_id"), table_name="team_members")
     op.drop_table("team_members")
+    op.drop_index(
+        "ix_submissions_text_to_delete",
+        table_name="submissions",
+        postgresql_where=sa.text("raw_text_deleted_at IS NULL AND released_at IS NOT NULL"),
+    )
     op.drop_index(op.f("ix_submissions_hackathon_id_state"), table_name="submissions")
     op.drop_table("submissions")
     op.drop_table("rubric_criteria")
@@ -1089,7 +1401,7 @@ def downgrade() -> None:
     op.drop_index("uq_users_email_lower", table_name="users")
     op.drop_table("users")
     op.drop_table("audit_logs")
-    for function in ("guard_audit_chain", "guard_rubric_criteria", "guard_rubric", "forbid_change"):
+    for function in FUNCTIONS:
         op.execute(f"DROP FUNCTION IF EXISTS {function}()")
     # The role stays: other databases on this server may use it.
     op.execute("REVOKE USAGE ON SCHEMA public FROM dual_lens_app")

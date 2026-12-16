@@ -56,3 +56,30 @@
 - **Hugging Face** addresses with one part stay, because older models are written that way (`huggingface.co/gpt2`).
 - **Search terms and the part after `#`** are dropped, although they sometimes help. They can hold tokens.
 - **Keys outside links**, for example in a README, are not removed. They were not removed before either.
+
+## Slice 4.6: database fields, statuses, locks and deletion
+
+`database-reviewer` read the change on 16 Dec 2026, before it was committed, and tested its findings on the test database. Nothing was critical.
+
+### Fixed
+
+| Severity | Finding | Fix |
+|---|---|---|
+| high | A draft could be marked as "text deleted" and then submitted without an abstract. | The mark is allowed only after a release. |
+| medium | The application could choose the time of deletion, which is the proof for SEC-10. | The database sets it, like the time of release. |
+| low | The daily search for text to delete read every submission. | A small index holds only released submissions that still have their text. |
+
+### Planned
+
+- **Deadlock on a double click** while uploading and submitting: slice 4.10 uses separate transactions that lock the submission first.
+- **Per-user row policies** could hide rows from the triggers: slice 4.9.
+- **Making an account anonymous** needs its own code: slice 4.11 (DEC-87).
+
+### Accepted, with reasons
+
+- **Evaluators' outputs and judges' comments stay** after the text is deleted, although they can quote it. They are part of the score's history (DEC-86).
+- **Text of a submission that is never released stays.** SEC-10 counts from the release. This is a question for the owner.
+
+### Not accepted
+
+- **"`start.py` takes `FOR KEY SHARE` and can deadlock."** SQLAlchemy sends `FOR NO KEY UPDATE`, as explained in [`phase-3.review.md`](phase-3.review.md).

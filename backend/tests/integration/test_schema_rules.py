@@ -473,6 +473,17 @@ async def test_m2_two_teams_with_identical_content_can_both_be_evaluated(
     assert await _job(engine, first, "job:1") != await _job(engine, second, "job:2")
 
 
+async def test_m2_a_package_is_never_stored_without_its_text(engine: AsyncEngine) -> None:
+    await _seed(engine)
+    with pytest.raises(DBAPIError, match="has no package"):
+        await _run(
+            engine,
+            "INSERT INTO evaluation_packages (submission_id, rubric_id, package_hash, "
+            "prompt_version) SELECT submission_id, rubric_id, 'sha256:x', 'p' "
+            "FROM evaluation_packages",
+        )
+
+
 async def test_m2_the_stored_package_must_match_its_hash(engine: AsyncEngine) -> None:
     seed = await _seed(engine)
     with pytest.raises(DBAPIError, match="hash_matches_package"):

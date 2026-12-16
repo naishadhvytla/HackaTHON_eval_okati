@@ -4,14 +4,16 @@ Design rules:
 - Scores and money are exact ``NUMERIC`` (ADR-0004).
 - Timestamps are timezone-aware.
 - State columns are checked against the domain state machines.
-- Every foreign key is indexed, by its own index or as the first column of a wider one.
+- Every foreign key is indexed, by its own index or as the first column of a wider one. None of
+  them lets a row with a history be deleted; only a profile and roles go with their account.
 - The unique keys enforce idempotency (TC-08) and "finalize once" (FR-14).
 - Scores are range-checked, which also refuses NaN. A score with too many decimals is refused,
   never rounded by the database.
 - Model output is kept as ``JSON`` text, not ``JSONB``: JSONB reorders keys and cannot hold every
   string a model can return (invariant 7).
-- Migration 0001 adds what tables cannot express: the immutability triggers, the audit-chain
-  guard, row-level security and the application role (FR-15, FR-18).
+- Migration 0001 adds what tables cannot express: the immutability triggers, the allowed state
+  changes, the lock on submitted work, the audit-chain guard, row-level security and the
+  application role (FR-04, FR-15, FR-18).
 """
 
 from enum import StrEnum
@@ -59,7 +61,8 @@ ROLES: Final = ("STUDENT", "ORGANIZER", "JUDGE", "ADMINISTRATOR")
 MIN_JUSTIFICATION_CHARS: Final = 30
 # The role the API and worker use. It is not the owner, so it cannot disable a trigger.
 APP_ROLE: Final = "dual_lens_app"
-# History: rows are added and never changed (FR-15, FR-18, NFR-12).
+# History: rows are added and never changed (FR-15, FR-18, NFR-12). The one exception is the text of
+# a package, which is deleted 180 days after release (SEC-10).
 APPEND_ONLY: Final = (
     "audit_logs",
     "evaluations",
@@ -83,7 +86,18 @@ def _pk() -> Column[object]:
 
 def _fk(name: str, target: str, *, nullable: bool = False, index: bool = True) -> Column[object]:
     """Pass ``index=False`` only when a wider index or unique key starts with this column."""
-    return Column(name, Uuid, ForeignKey(target), nullable=nullable, index=index)
+    key = ForeignKey(target, ondelete="RESTRICT")
+    return Column(name, Uuid, key, nullable=nullable, index=index)
+
+
+def _account() -> Column[object]:
+    """For rows that only describe an account and go with it."""
+    return Column("user_id", Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+
+
+def _only(name: str, target: str) -> Column[object]:
+    """A reference that can exist once: one job per submission, one decision per job."""
+    return Column(name, Uuid, ForeignKey(target, ondelete="RESTRICT"), nullable=False, unique=True)
 
 
 def _ts(name: str, *, nullable: bool = False, now: bool = True) -> Column[object]:
@@ -108,6 +122,14 @@ def _min_text(column: str) -> CheckConstraint:
     )
 
 
+def _has_text(column: str) -> str:
+    return f"btrim(coalesce({column}, ''), E' \\t\\r\\n') <> ''"
+
+
+def _https(column: str) -> CheckConstraint:
+    return CheckConstraint(f"{column} ~ '^https://[^/[:space:]]'", name=f"{column}_https")
+
+
 def _final_score(column: str) -> tuple[CheckConstraint, CheckConstraint]:
     """0 to 100 with one decimal place (SRS 5.2). NaN sorts above 100, so it is refused too."""
     return (
@@ -129,15 +151,16 @@ Index("uq_users_email_lower", func.lower(users.c.email), unique=True)
 user_profiles = Table(
     "user_profiles",
     m,
-    Column("user_id", Uuid, ForeignKey("users.id"), primary_key=True),
+    _account(),
     Column("display_name", Text, nullable=False),
     Column("college", Text),
     _ts("updated_at"),
+    PrimaryKeyConstraint("user_id"),
 )
 user_roles = Table(
     "user_roles",
     m,
-    Column("user_id", Uuid, ForeignKey("users.id"), nullable=False),
+    _account(),
     Column("role", Text, nullable=False),
     _fk("granted_by", "users.id", nullable=True),
     _ts("granted_at"),
@@ -153,6 +176,7 @@ hackathons = Table(
     Column("problem_statement", Text, nullable=False),
     _fk("owner_id", "users.id"),
     Column("state", Text, nullable=False, server_default=HackathonState.DRAFT.value),
+    _ts("starts_at", nullable=True, now=False),
     _ts("submission_deadline", nullable=True, now=False),
     Column("min_team_size", Integer, nullable=False, server_default="1"),
     Column("max_team_size", Integer, nullable=False, server_default="4"),
@@ -162,6 +186,11 @@ hackathons = Table(
     _ts("updated_at"),
     _enum("state", HackathonState),
     CheckConstraint("min_team_size >= 1 AND max_team_size >= min_team_size", name="team_size"),
+    CheckConstraint("submission_deadline > starts_at", name="deadline_after_start"),
+    CheckConstraint(
+        "state = 'DRAFT' OR (starts_at IS NOT NULL AND submission_deadline IS NOT NULL)",
+        name="published_with_dates",
+    ),
     CheckConstraint(
         "budget_cap >= 0 AND budget_cap < 'Infinity'::numeric", name="budget_cap_range"
     ),
@@ -187,7 +216,9 @@ team_members = Table(
     _ts("joined_at"),
     PrimaryKeyConstraint("team_id", "user_id"),
     UniqueConstraint("hackathon_id", "user_id"),  # one team per student per hackathon (FR-04)
-    ForeignKeyConstraint(["team_id", "hackathon_id"], ["teams.id", "teams.hackathon_id"]),
+    ForeignKeyConstraint(
+        ["team_id", "hackathon_id"], ["teams.id", "teams.hackathon_id"], ondelete="RESTRICT"
+    ),
     Index(None, "user_id", "team_id"),
 )
 rubrics = Table(
@@ -230,32 +261,69 @@ submissions = Table(
     _fk("hackathon_id", "hackathons.id", index=False),
     Column("team_id", Uuid, nullable=False, unique=True),
     Column("state", Text, nullable=False, server_default=SubmissionState.DRAFT.value),
+    # What the team types in (FR-04). Everything but the title is deleted 180 days after release.
+    Column("title", Text),
+    Column("abstract", Text),
+    Column("alignment", Text),
+    Column("technologies", Text),
     Column("github_url", Text),
+    Column("demo_url", Text),
     _ts("consent_at", nullable=True, now=False),
     _ts("submitted_at", nullable=True, now=False),
+    # The database sets both, whatever time it is given.
+    _ts("released_at", nullable=True, now=False),
+    _ts("raw_text_deleted_at", nullable=True, now=False),
     _ts("created_at"),
     _ts("updated_at"),
     _enum("state", SubmissionState),
-    ForeignKeyConstraint(["team_id", "hackathon_id"], ["teams.id", "teams.hackathon_id"]),
+    ForeignKeyConstraint(
+        ["team_id", "hackathon_id"], ["teams.id", "teams.hackathon_id"], ondelete="RESTRICT"
+    ),
     CheckConstraint(
         "state = 'DRAFT' OR (submitted_at IS NOT NULL AND consent_at IS NOT NULL)",
         name="submitted_with_consent",
     ),
+    CheckConstraint(
+        f"state = 'DRAFT' OR ({_has_text('title')} AND (raw_text_deleted_at IS NOT NULL OR ("
+        f"{_has_text('abstract')} AND {_has_text('alignment')} AND {_has_text('technologies')})))",
+        name="submitted_with_details",
+    ),
+    _https("github_url"),
+    _https("demo_url"),
+    CheckConstraint(
+        "(state = 'RELEASED') = (released_at IS NOT NULL)", name="released_with_its_time"
+    ),
+    CheckConstraint(
+        "raw_text_deleted_at IS NULL OR (released_at IS NOT NULL AND abstract IS NULL "
+        "AND alignment IS NULL AND technologies IS NULL AND github_url IS NULL "
+        "AND demo_url IS NULL)",
+        name="text_is_deleted_completely",
+    ),
     Index(None, "hackathon_id", "state"),
+    # Serves expired_texts: released submissions that still have their text.
+    Index(
+        "ix_submissions_text_to_delete",
+        "released_at",
+        "id",
+        postgresql_where=text("raw_text_deleted_at IS NULL AND released_at IS NOT NULL"),
+    ),
 )
 submission_files = Table(
     "submission_files",
     m,
     _pk(),
     _fk("submission_id", "submissions.id"),
-    Column("storage_path", Text, nullable=False),
-    Column("original_name", Text, nullable=False),
+    Column("storage_path", Text),  # NULL once the file has been deleted, like its name
+    Column("original_name", Text),
     Column("content_type", Text, nullable=False),
     Column("size_bytes", BigInteger, nullable=False),
     Column("sha256", Text, nullable=False),
     _ts("uploaded_at"),
     CheckConstraint(f"size_bytes > 0 AND size_bytes <= {MAX_FILE_BYTES}", name="size_limit"),
     CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256_format"),
+    CheckConstraint(
+        "(storage_path IS NULL) = (original_name IS NULL)", name="file_is_deleted_completely"
+    ),
 )
 evaluation_packages = Table(
     "evaluation_packages",
@@ -265,7 +333,12 @@ evaluation_packages = Table(
     _fk("rubric_id", "rubrics.id"),
     Column("package_hash", Text, nullable=False),
     Column("prompt_version", Text, nullable=False),
-    Column("package_json", Text, nullable=False),  # canonical JSON, exactly as hashed
+    # Canonical JSON, exactly as hashed. NULL once the text has been deleted (SEC-10).
+    Column("package_json", Text),
+    # What the judge must know about the evidence, such as "F2:CORRUPT" (DEC-79).
+    Column("issues", JSONB, nullable=False, server_default="[]"),
+    Column("hidden_characters", Integer, nullable=False, server_default="0"),
+    Column("redactions", JSONB, nullable=False, server_default="{}"),  # counts by label
     _ts("created_at"),
     # Per submission: packages carry no team identity (SEC-13), so two teams can share a hash.
     UniqueConstraint("submission_id", "package_hash"),
@@ -280,7 +353,7 @@ evaluation_jobs = Table(
     m,
     _pk(),
     # One evaluation per submission, ever: a second would be a second chance (BR-09).
-    Column("submission_id", Uuid, ForeignKey("submissions.id"), nullable=False, unique=True),
+    _only("submission_id", "submissions.id"),
     Column("package_id", Uuid, nullable=False, index=True),
     Column("idempotency_key", Text, nullable=False, unique=True),
     Column("state", Text, nullable=False, server_default=JobState.PENDING.value),
@@ -295,6 +368,7 @@ evaluation_jobs = Table(
     ForeignKeyConstraint(
         ["package_id", "submission_id"],
         ["evaluation_packages.id", "evaluation_packages.submission_id"],
+        ondelete="RESTRICT",
     ),
     CheckConstraint("recoveries >= 0", name="recoveries_not_negative"),
     CheckConstraint("cost >= 0 AND cost < 'Infinity'::numeric", name="cost_range"),
@@ -377,7 +451,7 @@ verification_results = Table(
     "verification_results",
     m,
     _pk(),
-    Column("job_id", Uuid, ForeignKey("evaluation_jobs.id"), nullable=False, unique=True),
+    _only("job_id", "evaluation_jobs.id"),
     Column("decision", Text, nullable=False),
     Column("reasons", JSONB, nullable=False),
     Column("sa", Numeric(asdecimal=True)),
@@ -409,7 +483,7 @@ manual_reviews = Table(
     "manual_reviews",
     m,
     _pk(),
-    Column("job_id", Uuid, ForeignKey("evaluation_jobs.id"), nullable=False, unique=True),
+    _only("job_id", "evaluation_jobs.id"),
     _fk("judge_id", "users.id"),
     Column("final_score", Numeric(asdecimal=True)),
     Column("criterion_scores", JSONB),
@@ -450,7 +524,7 @@ spot_checks = Table(
     "spot_checks",
     m,
     _pk(),
-    Column("job_id", Uuid, ForeignKey("evaluation_jobs.id"), nullable=False, unique=True),
+    _only("job_id", "evaluation_jobs.id"),
     Column("method", Text, nullable=False),
     Column("share", Numeric(asdecimal=True), nullable=False),
     Column("outcome", Text),

@@ -20,11 +20,11 @@ The parts that need no Supabase project come first.
 | 4.4 | GitHub evidence (`intake/github.py`) | BD-15 | no |
 | 4.5 | Package builder (`package/builder.py`) | FR-06(a), (b), (d) | no |
 | 4.6 | Schema: missing submission fields, evidence issues, state-transition triggers, deletion rules, retention | FR-04, SEC-10, M7, M10 | no |
-| 4.7 | Preparing a submission in the worker: read files, build and store the package (the redactor must be given the repository owner and the college's sites from `college_sites`, with a test), start the evaluation | FR-05(d), FR-07 | no |
+| 4.7 | Preparing a submission in the worker: read files, build and store the package (the redactor must be given the repository owner and the college's sites from `college_sites`, with a test), start the evaluation; the database also checks that the rubric is approved | FR-05(d), FR-07 | no |
 | 4.8 | API foundation: errors, settings, rate limits, storage and email adapters with local versions | SEC-04, SEC-06 to SEC-08 | no |
-| 4.9 | Sign-in and roles: JWT checks, first administrator, role changes | FR-01, SEC-01, SEC-02, TC-01, TC-02 | only for the live check |
-| 4.10 | Hackathons, rubrics, teams, submissions | FR-02 to FR-04, TC-03, TC-06 | no |
-| 4.11 | Review, correction, release, spot check, administration | FR-14 to FR-16, TC-21 to TC-24 | no |
+| 4.9 | Sign-in and roles: JWT checks, first administrator, role changes. Per-user row policies must not hide rows from the triggers that look up a submission | FR-01, SEC-01, SEC-02, TC-01, TC-02 | only for the live check |
+| 4.10 | Hackathons, rubrics, teams, submissions. Uploading and submitting are separate transactions that lock the submission first, so a double click cannot deadlock | FR-02 to FR-04, TC-03, TC-06 | no |
+| 4.11 | Review, correction, release, spot check, administration, making an account anonymous (DEC-87) | FR-14 to FR-16, TC-21 to TC-24 | no |
 
 Sign-in can be built and tested without Supabase by signing test tokens with a local key pair. Only the check against the real service needs the project.
 
@@ -77,7 +77,7 @@ A file that is encrypted, corrupt, empty or too slow raises `UnreadableFileError
 | Incomplete evidence | An unreadable file, an unreachable repository or a truncated package always sends the result to a judge (`EVIDENCE_INCOMPLETE`). | Two evaluators can agree on a low score because neither saw the missing part. The SRS asks for an inaccessible repository to be flagged for the judge; this treats the other two the same way. |
 | Links | Kept. Only the parts that identify the team or a person are removed (DEC-83). | Owner's answer of 16 Dec 2026: without the link, nobody can see whether a reference is relevant. |
 | Form fields | Title, abstract, alignment and technologies are evidence units of kind `form`. | FR-04 collects them, and evaluators need them. |
-| Retention | Raw text can be removed only by one database function, 180 days after release, leaving hashes, scores and audit events. | SEC-10 requires it, but Phase 3 made these rows undeletable. |
+| Retention | The text can be deleted 180 days after release and never earlier, leaving hashes, scores and audit events (DEC-86). Triggers enforce it, not a database function as first planned. | SEC-10 requires it, but Phase 3 made these rows undeletable. A function with the owner's rights would be one more thing to protect. |
 
 ## New dependencies
 
