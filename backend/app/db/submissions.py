@@ -104,14 +104,22 @@ async def open_draft(
     return submission, hackathon
 
 
-async def save_details(
+async def save_details(  # noqa: PLR0913 - which project, by whom, and the new version
     connection: AsyncConnection,
     submission_id: uuid.UUID,
     user_id: uuid.UUID,
     values: Mapping[str, str | None],
+    *,
+    based_on: datetime | None,
     now: datetime,
 ) -> None:
-    await open_draft(connection, submission_id, user_id, now)
+    stored, _ = await open_draft(connection, submission_id, user_id, now)
+    if based_on is not None and stored.updated_at != based_on:
+        msg = (
+            "Someone in your team has changed the project meanwhile. Copy what you have written, "
+            "then reload the page."
+        )
+        raise RefusedError(msg)
     await connection.execute(
         update(submissions)
         .where(submissions.c.id == submission_id)

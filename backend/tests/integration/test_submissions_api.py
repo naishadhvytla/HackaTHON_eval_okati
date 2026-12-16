@@ -76,6 +76,23 @@ async def test_a_draft_is_saved_bit_by_bit_and_then_submitted(
     assert (await organizer.call("GET", path))["abstract"] == PROJECT["abstract"]
 
 
+async def test_teammates_do_not_erase_each_others_text(
+    engine: AsyncEngine, api: httpx.AsyncClient, asha: Person, ours: str, path: str
+) -> None:
+    """Saving replaces everything, so it says which version it is based on."""
+    ben = await person(engine, api, "Ben Li")
+    code = (await asha.call("GET", f"/hackathons/{ours}/team"))["join_code"]
+    await ben.call("POST", "/teams/join", {"code": code})
+    both = (await asha.call("GET", path))["updated_at"]
+    by_ben = PROJECT | {"abstract": "Ben's text.", "based_on": both}
+    stored = await ben.call("PUT", path, by_ben)
+    assert stored["updated_at"] != both
+    reason = await asha.refused("PUT", path, PROJECT | {"based_on": both})
+    assert "in your team has changed" in reason
+    assert (await asha.call("GET", path))["abstract"] == "Ben's text."
+    await asha.call("PUT", path, PROJECT | {"based_on": stored["updated_at"]})
+
+
 async def test_fr04_a_submitted_project_is_locked(
     engine: AsyncEngine, asha: Person, path: str
 ) -> None:

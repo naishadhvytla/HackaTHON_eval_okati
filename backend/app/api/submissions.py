@@ -77,6 +77,11 @@ class ProjectDetails(Form):
     ] = None
     github_url: Annotated[GithubAddress | None, NONE_IF_EMPTY] = None
     demo_url: Annotated[WebAddress | None, NONE_IF_EMPTY] = None
+    based_on: AwareDatetime | None = Field(
+        default=None,
+        description="``updated_at`` of the version that was changed. If somebody else in the team "
+        "has saved since, this is refused",
+    )
 
 
 class Consent(Form):
@@ -102,6 +107,7 @@ class SubmissionView(BaseModel):
         "whether the evaluators agreed"
     )
     submitted_at: AwareDatetime | None
+    updated_at: AwareDatetime
     title: str | None
     abstract: str | None
     alignment: str | None
@@ -159,7 +165,12 @@ async def save(
     async with as_person(services.engine, student.id) as connection:
         now = await database_time(connection)
         await submissions.save_details(
-            connection, submission_id, student.id, details.model_dump(), now
+            connection,
+            submission_id,
+            student.id,
+            details.model_dump(exclude={"based_on"}),
+            based_on=details.based_on,
+            now=now,
         )
         return await _view(connection, submission_id, student.id)
 

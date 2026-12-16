@@ -1580,6 +1580,19 @@
       ],
       "title": "Alignment"
      },
+     "based_on": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "``updated_at`` of the version that was changed. If somebody else in the team has saved since, this is refused",
+      "title": "Based On"
+     },
      "demo_url": {
       "anyOf": [
        {
@@ -2608,6 +2621,11 @@
        }
       ],
       "title": "Title"
+     },
+     "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
      }
     },
     "required": [
@@ -2616,6 +2634,7 @@
      "team_id",
      "state",
      "submitted_at",
+     "updated_at",
      "title",
      "abstract",
      "alignment",

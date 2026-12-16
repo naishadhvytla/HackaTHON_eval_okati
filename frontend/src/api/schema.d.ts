@@ -1336,6 +1336,11 @@ export interface components {
             abstract?: string | null;
             /** Alignment */
             alignment?: string | null;
+            /**
+             * Based On
+             * @description ``updated_at`` of the version that was changed. If somebody else in the team has saved since, this is refused
+             */
+            based_on?: string | null;
             /** Demo Url */
             demo_url?: string | null;
             /** Github Url */
@@ -1685,6 +1690,11 @@ export interface components {
             technologies: string | null;
             /** Title */
             title: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** TeamView */
         TeamView: {
