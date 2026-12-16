@@ -117,3 +117,33 @@ Four reviewers read the change on 16 Dec 2026, before it was committed: `silent-
 ### Not accepted
 
 - **"The spot-check draw does not wait for a start."** It was tried with hand-written SQL that uses a weaker lock than the program does. `test_an_evaluation_cannot_start_while_the_sample_is_drawn` proves the opposite.
+
+## Slice 4.8: the base of the API, files and email
+
+`security-reviewer`, `fastapi-reviewer` and `python-reviewer` read the change on 16 Dec 2026, before it was committed. Nothing was critical or high. Twenty-six protections were then broken on purpose, one at a time. The tests caught 25; a test for two workers taking the same email at the same moment was added for the last one.
+
+### Fixed
+
+| Found by | Severity | Finding | Fix |
+|---|---|---|---|
+| own test | | With 10,000 callers stored, the request limiter looked at all of them for every request. | It keeps them in order and looks at none. |
+| security, FastAPI | medium | With 10,000 callers stored, a new caller had no limit. | The one who has been quiet longest is forgotten. Each limit has its own list. |
+| FastAPI | medium | A request that was too large was refused only after the endpoint had acted. | It is refused before the endpoint runs. |
+| FastAPI | medium | Two endpoints with the same function name got the same name in the frontend's types. | The name starts with the group. |
+| FastAPI | medium | A caller who left was logged as a defect. | Logged as what it is. |
+| security | medium | A wrong proxy setting would have believed any address a caller writes. | `TRUSTED_PROXIES` is a setting, and production refuses `*`. |
+| Python | medium | An expired certificate of the mail server lost the email at once. | Only an email that can never be sent is given up at once. |
+| Python | medium | If the result could not be stored, the email was sent again every few seconds. A slow server could deliver an email that was sent again later. | Each try is counted first and keeps the email for five minutes, longer than any try can take. |
+| security | low | An address with a comma reached two people. | An email goes to exactly one address. |
+| security, FastAPI | low | `/ready` could be used to keep the database busy, and one open connection could delay a stop. | A limit and 3 s for `/ready`, 500 connections, and 10 s for a stop. |
+
+### Accepted, with reasons
+
+- **Answers to a browser's preflight request** do not have our error form or the security headers. They hold no data.
+- **Slow callers** are stopped by the proxy in front of the API, which is set up in Phase 8.
+- **Many IPv6 networks** owned by one caller count as many callers. Someone with thousands of networks can get around any limit by address.
+
+### Not checked yet
+
+- Supabase Storage was built from its published API and source code, and tested with made-up answers. It needs a run against a real project.
+- No email has been sent through a real mail server.

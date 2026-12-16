@@ -6,8 +6,8 @@ Startup is refused (``ValidationError``) if any of these hold:
 - the gateway URL is not https, except on localhost
 - the timeout, attempt count or gap limit is outside the SRS limits
 
-The API key and the database URL are ``SecretStr``, so they never appear in a ``repr`` or a log
-line.
+Every key and password and the database URL are ``SecretStr``, so they never appear in a ``repr``
+or a log line.
 
 Prices in ``MODEL_PRICES_JSON`` should be written as strings, for example
 ``{"m": {"input": "0.15", "output": "0.60"}}``, so that they stay exact decimals.
@@ -16,11 +16,19 @@ Prices in ``MODEL_PRICES_JSON`` should be written as strings, for example
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
-from typing import Final, Literal, Self
+from typing import Annotated, Final, Literal, Self
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.verification.scoring import DEFAULT_GAP_LIMIT, check_gap_limit
 
@@ -72,10 +80,52 @@ class Settings(BaseSettings):
     criterion_gap_limit: Decimal = DEFAULT_GAP_LIMIT
     spot_check_share: Decimal = Field(default=Decimal("0.10"), ge=0, le=1)
     max_package_chars: int = Field(default=120_000, ge=1_000)
-    # The private folder for uploaded files. It must not be inside anything a web server shows.
+    # Uploaded files: a private Supabase bucket, or a folder on a development computer. The folder
+    # must not be inside anything a web server shows.
+    supabase_url: str | None = None
+    supabase_secret_key: SecretStr | None = None
+    supabase_storage_bucket: str = "submissions"
     storage_dir: Path | None = None
+    signed_url_ttl_seconds: int = Field(default=300, ge=30, le=3600)
+
+    api_host: str = "127.0.0.1"
+    port: int = Field(default=8000, ge=1, le=65535)
+    # Addresses or networks, separated by commas, whose X-Forwarded-For header is believed.
+    trusted_proxies: str = "127.0.0.1"
+    # The web pages that may call the API. The first one is linked in emails.
+    cors_allowed_origins: Annotated[tuple[str, ...], NoDecode] = ("http://localhost:3000",)
+
+    email_backend: Literal["console", "file", "smtp"] = "console"
+    email_dir: Path | None = None
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_user: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_from: str | None = None
     # Optional. It only raises GitHub's limit of 60 requests an hour; it needs no permissions.
     github_token: SecretStr | None = None
+
+    @field_validator("cors_allowed_origins", mode="before")
+    @classmethod
+    def _split_origins(cls, value: object) -> object:
+        return tuple(part.strip() for part in value.split(",")) if isinstance(value, str) else value
+
+    def _check_web(self) -> None:
+        if self.app_env == "production" and "*" in self.trusted_proxies:
+            msg = "TRUSTED_PROXIES cannot be * in production: callers could fake their address"
+            raise ValueError(msg)
+        if not self.cors_allowed_origins:
+            msg = "CORS_ALLOWED_ORIGINS needs the address of our web page"
+            raise ValueError(msg)
+        for origin in self.cors_allowed_origins:
+            parts = urlparse(origin)
+            schemes = ("https",) if self.app_env == "production" else ("https", "http")
+            if parts.scheme not in schemes or origin != f"{parts.scheme}://{parts.netloc}":
+                msg = "CORS_ALLOWED_ORIGINS needs exact origins, like https://example.org"
+                raise ValueError(msg)
+            if not parts.hostname or "@" in parts.netloc:
+                msg = "CORS_ALLOWED_ORIGINS needs a host name in every origin"
+                raise ValueError(msg)
 
     @model_validator(mode="after")
     def _refuse_unsafe(self) -> Self:
@@ -100,6 +150,7 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         if self.evaluator_mode == "live":
             self._check_live_gateway()
+        self._check_web()
         check_gap_limit(self.criterion_gap_limit)
         if self.advisor_enabled and not self.advisor_model:
             msg = "the advisor is enabled but ADVISOR_MODEL is not set"

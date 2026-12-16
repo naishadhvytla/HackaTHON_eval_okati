@@ -23,7 +23,7 @@ from app.guard.redaction import Identity
 from app.intake.extract import Unreadable, UnreadableFileError
 from app.intake.github import InvalidRepositoryUrlError, parse_repository_url, read_repository
 from app.intake.sandbox import extract_safely
-from app.intake.storage import FileStorage, StorageError
+from app.intake.storage import FileReader, StorageError
 from app.intake.validate import FileKind
 from app.package.builder import PackageInputs, ProjectForm, ReadFile, Repository
 from app.verification.models import Rubric
@@ -66,7 +66,7 @@ def may_be_our_fault(inputs: PackageInputs) -> bool:
     )
 
 
-async def _read_file(file: StoredFile, storage: FileStorage, *, last_try: bool) -> ReadFile:
+async def _read_file(file: StoredFile, storage: FileReader, *, last_try: bool) -> ReadFile:
     try:
         async with asyncio.timeout(STORAGE_SECONDS):
             data = await storage.read(file.path)
@@ -108,7 +108,7 @@ async def _read_repository(
 async def gather(
     sources: Sources,
     *,
-    storage: FileStorage,
+    storage: FileReader,
     github: httpx.AsyncClient,
     max_chars: int,
     last_try: bool,

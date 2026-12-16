@@ -158,7 +158,9 @@ def test_load_settings_reports_problems_without_any_input_values(
 def test_production_requires_live_mode() -> None:
     with pytest.raises(ValidationError, match="production"):
         make(app_env="production")
-    assert make(app_env="production", **LIVE).app_env == "production"
+    origins = ("https://duallens.example",)
+    production = make(app_env="production", cors_allowed_origins=origins, **LIVE)
+    assert production.app_env == "production"
 
 
 @pytest.mark.parametrize(

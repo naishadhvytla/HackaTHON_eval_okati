@@ -7,12 +7,15 @@ dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "defusedxml>=0.7.1",
+    "fastapi>=0.168.1",
     "httpx>=0.29.0",
     "openai>=3.68.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "pypdf>=7.4.0",
+    "python-multipart>=0.0.34",
     "sqlalchemy[asyncio]>=2.1.10",
+    "uvicorn>=0.57.0",
 ]
 
 [dependency-groups]
@@ -77,7 +80,7 @@ select = [
     "E501",     # generated table definitions keep long column lines
     "PLR0915",  # one upgrade() creates the whole initial schema
 ]
-"worker/__main__.py" = [
+"**/__main__.py" = [
     "T201",     # start-up errors go to the console, before logging is set up
 ]
 "scripts/**" = [

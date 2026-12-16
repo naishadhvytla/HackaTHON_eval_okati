@@ -78,6 +78,14 @@ A file that is encrypted, corrupt, empty or too slow raises `UnreadableFileError
 - **Missing evidence:** reason code `EVIDENCE_INCOMPLETE`, always a judge. The database refuses an automatic result for such a job.
 - **No evidence:** the submission becomes UNSUPPORTED, and the judge sees why each file could not be read.
 
+### 4.8 API foundation
+
+- **`create_app(settings, services)`** gets everything it needs. Nothing is global, so a test builds its own API.
+- **Around every request:** a request number, the security headers, one log line with the route, and one form for every error (DEC-92).
+- **Limits:** 1 MB for a request, more only for uploads; request limits by person or by address (DEC-91).
+- **Files:** the same four actions for a Supabase bucket and a local folder: read, save, delete, signed link (DEC-93).
+- **Email:** a queue in the database, sent by the worker (DEC-94).
+
 ## Decisions
 
 | Topic | Decision | Why |

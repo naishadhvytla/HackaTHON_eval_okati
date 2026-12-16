@@ -562,12 +562,14 @@ notification_outbox = Table(
     Column("payload", JSONB, nullable=False),
     Column("status", Text, nullable=False, server_default="PENDING"),
     Column("attempts", Integer, nullable=False, server_default="0"),
+    _ts("next_attempt_at"),
     _ts("created_at"),
     _ts("sent_at", nullable=True, now=False),
     _in("status", ("PENDING", "SENT", "FAILED"), "status_valid"),
     Index(
         "ix_notification_outbox_pending",
-        "created_at",
+        "next_attempt_at",
+        "id",
         postgresql_where=text("status = 'PENDING'"),
     ),
 )

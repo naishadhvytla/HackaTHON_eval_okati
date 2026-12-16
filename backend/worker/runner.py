@@ -72,7 +72,7 @@ from app.intake.gather import STORAGE_SECONDS, NotReadyError, gather, may_be_our
 from app.intake.github import TOTAL_SECONDS
 from app.intake.limits import MAX_FILES
 from app.intake.sandbox import DEFAULT_TIMEOUT_SECONDS
-from app.intake.storage import FileStorage
+from app.intake.storage import FileReader
 from app.package.hashing import package_hash, rubric_fingerprint
 from app.package.models import FrozenPackage
 from worker.building import BUILD_SECONDS, build_apart
@@ -94,7 +94,7 @@ logger = logging.getLogger("dual_lens.worker")
 class WorkerConfig:
     evaluators: tuple[EvaluatorAdapter, EvaluatorAdapter]
     providers: tuple[str, str]
-    storage: FileStorage
+    storage: FileReader
     github: httpx.AsyncClient
     max_package_chars: int = 120_000
     policy: EvaluationPolicy = field(default_factory=EvaluationPolicy)

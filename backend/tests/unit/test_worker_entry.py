@@ -14,6 +14,8 @@ from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from app import config as app_config
 from app.config import ConfigurationError, Settings
 from app.db.engine import build_engine, describe_error, is_outage
+from app.intake.storage import LocalStorage
+from app.notifications.mail import ConsoleMailer
 from scripts import audit_check
 from worker import __main__ as entry
 from worker.runner import WorkerConfig
@@ -38,6 +40,7 @@ LIVE = {
     "evaluator_mode": "live",
     "llm_base_url": "https://gateway.example",
     "llm_api_key": SecretStr("k"),
+    "cors_allowed_origins": ("https://duallens.example",),
 }
 
 
@@ -135,7 +138,7 @@ def _role_problem(monkeypatch: pytest.MonkeyPatch, problem: str | None) -> None:
     async def role_problem(_: object) -> str | None:
         return problem
 
-    monkeypatch.setattr("worker.__main__.role_problem", role_problem)
+    monkeypatch.setattr("app.startup.role_problem", role_problem)
 
 
 @pytest.mark.parametrize(("app_env", "code"), [("production", 2), ("development", 0)])
@@ -144,11 +147,14 @@ def test_production_refuses_a_database_login_that_could_rewrite_history(
 ) -> None:
     ran: list[bool] = []
 
-    async def fake_run(*_: object) -> None:
+    async def fake_run(*_: object, **__: object) -> None:
         ran.append(True)
 
     monkeypatch.setattr("worker.__main__.signal.signal", lambda *_: None)
     monkeypatch.setattr("worker.__main__.run_worker", fake_run)
+    monkeypatch.setattr("worker.__main__.run_mailer", fake_run)
+    monkeypatch.setattr("worker.__main__.open_storage", lambda _: LocalStorage(Path()))
+    monkeypatch.setattr("worker.__main__.open_mailer", lambda _: ConsoleMailer())
     _role_problem(monkeypatch, "the database login is a superuser")
     _use(monkeypatch, lambda: settings(**LIVE, app_env=app_env))
     assert entry.main() == code
@@ -164,7 +170,7 @@ def test_the_worker_does_not_start_without_its_database(
         raise ConnectionRefusedError(msg)
 
     monkeypatch.setattr("worker.__main__.signal.signal", lambda *_: None)
-    monkeypatch.setattr("worker.__main__.role_problem", unreachable)
+    monkeypatch.setattr("app.startup.role_problem", unreachable)
     _use(monkeypatch, lambda: settings(**LIVE))
     assert entry.main() == 1
     assert "cannot be reached: ConnectionRefusedError" in caplog.text

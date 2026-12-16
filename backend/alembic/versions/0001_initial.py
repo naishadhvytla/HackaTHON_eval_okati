@@ -597,6 +597,12 @@ def upgrade() -> None:
         sa.Column("status", sa.Text(), server_default="PENDING", nullable=False),
         sa.Column("attempts", sa.Integer(), server_default="0", nullable=False),
         sa.Column(
+            "next_attempt_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
             server_default=sa.text("now()"),
@@ -618,7 +624,7 @@ def upgrade() -> None:
     op.create_index(
         "ix_notification_outbox_pending",
         "notification_outbox",
-        ["created_at"],
+        ["next_attempt_at", "id"],
         unique=False,
         postgresql_where=sa.text("status = 'PENDING'"),
     )

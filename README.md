@@ -74,7 +74,13 @@ Tests and demo mode use recorded evaluator outputs, so they need no API key.
    cd backend; uv run python -m worker
    ```
 
-6. **Check the audit log.** Keep the anchor it prints somewhere else, and pass it to a later check with `--anchor`.
+6. **Run the API.** It needs `DATABASE_URL` and `STORAGE_DIR`, and listens on http://127.0.0.1:8000. `/health` shows that it runs, and `/ready` that it reaches the database.
+
+   ```powershell
+   cd backend; uv run python -m app.api
+   ```
+
+7. **Check the audit log.** Keep the anchor it prints somewhere else, and pass it to a later check with `--anchor`.
 
    ```powershell
    cd backend; uv run python -m scripts.audit_check
