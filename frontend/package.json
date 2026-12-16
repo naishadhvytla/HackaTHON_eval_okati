@@ -12,7 +12,8 @@
     "typecheck": "next typegen && tsc --noEmit",
     "api:types": "openapi-typescript openapi.json -o src/api/schema.d.ts",
     "api:check": "openapi-typescript openapi.json -o src/api/schema.d.ts --check",
-    "demo": "node scripts/demo.mjs"
+    "demo": "node scripts/demo.mjs",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@supabase/auth-js": "2.120.1",

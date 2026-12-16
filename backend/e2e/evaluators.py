@@ -52,7 +52,8 @@ class ScriptedEvaluator:
             version = "another"
         wanted = _DISTANCE.search(title)
         extra = Decimal(wanted[1]) if wanted else Decimal(3)
-        units = _UNIT.findall(prompt)
+        # What the team uploaded comes first: a judge opens it from the comparison.
+        units = sorted(_UNIT.findall(prompt), key=lambda unit: unit.startswith("FORM"))
         scores = []
         for criterion in criteria:
             most = Decimal(criterion["max_marks"])
