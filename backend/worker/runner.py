@@ -1,11 +1,15 @@
-"""The evaluation worker: claim a job, evaluate it, store the result (ADR-0002, NFR-02, NFR-04).
+"""The evaluation worker: claim a job, prepare it, evaluate it, store it (ADR-0002, NFR-02, NFR-04).
 
-Each job uses three short transactions, with the slow evaluator calls before the last one:
+Each job uses short transactions, with the slow work between them:
 1. claim the job;
-2. check it, and reserve its estimated cost;
-3. store the outputs, the decision, the new states and the audit event together (TC-25).
+2. read the files and the repository, build the package and freeze it (FR-06);
+3. check the job, and reserve its estimated cost;
+4. call the evaluators, then store the outputs, the decision, the new states and the audit event
+   together (TC-25).
 
-The claim is committed first, so a job that cannot be prepared never blocks the ones behind it.
+The claim is committed first, so a job that cannot be prepared never blocks the ones behind it. A
+package is frozen once: a worker that takes the job over uses the same one. If the storage or
+GitHub does not work, nothing is frozen and the job is postponed.
 
 If saving fails, the same result is saved again: the evaluators are never called a second time for
 a pair they have already scored (BR-09). If it still cannot be saved, the job goes to review
@@ -28,22 +32,27 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Final
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.audit.store import append_audit
 from app.config import ModelPrice
-from app.db.engine import describe_error
+from app.db.engine import describe_error, is_outage
+from app.db.evidence import UnusableSubmissionError, load_sources, store_package
 from app.db.jobs import (
     MAX_RECOVERIES,
     ClaimedJob,
     JobContext,
+    LeaseLostError,
     claim_next_job,
     database_time,
     hackathon_spending,
     load_context,
+    postpone_job,
+    renew_lease,
     reserve_cost,
 )
-from app.db.results import LeaseLostError, record_result
+from app.db.results import record_result
 from app.domain.states import SubmissionState
 from app.evaluation.adapters import EvaluatorAdapter
 from app.evaluation.budget import actual_cost, budget_allows, estimate_job_cost
@@ -59,10 +68,22 @@ from app.evaluation.results import (
     unsupported,
 )
 from app.evaluation.retry import RetryPolicy
-from app.package.hashing import package_hash
+from app.intake.gather import STORAGE_SECONDS, NotReadyError, gather, may_be_our_fault
+from app.intake.github import TOTAL_SECONDS
+from app.intake.limits import MAX_FILES
+from app.intake.sandbox import DEFAULT_TIMEOUT_SECONDS
+from app.intake.storage import FileStorage
+from app.package.hashing import package_hash, rubric_fingerprint
 from app.package.models import FrozenPackage
+from worker.building import BUILD_SECONDS, build_apart
 
 SAVE_MARGIN: Final = timedelta(seconds=60)
+# Far longer than one try to save a result can take, so nobody else takes the job meanwhile.
+SAVE_LEASE: Final = timedelta(minutes=5)
+# The longest that preparing a job can take: GitHub, then each file, then building the package.
+PREPARATION_TIME: Final = SAVE_MARGIN + timedelta(
+    seconds=TOTAL_SECONDS + MAX_FILES * (STORAGE_SECONDS + DEFAULT_TIMEOUT_SECONDS) + BUILD_SECONDS
+)
 
 type Clock = Callable[[AsyncConnection], Awaitable[datetime]]
 
@@ -73,6 +94,9 @@ logger = logging.getLogger("dual_lens.worker")
 class WorkerConfig:
     evaluators: tuple[EvaluatorAdapter, EvaluatorAdapter]
     providers: tuple[str, str]
+    storage: FileStorage
+    github: httpx.AsyncClient
+    max_package_chars: int = 120_000
     policy: EvaluationPolicy = field(default_factory=EvaluationPolicy)
     prices: Mapping[str, ModelPrice] = field(default_factory=dict)
     auto_finalization_enabled: bool = False
@@ -81,6 +105,9 @@ class WorkerConfig:
     error_seconds: float = 15.0
     # Together well under SAVE_MARGIN, so the lease still holds at the last try.
     save_retry_seconds: tuple[float, ...] = (1, 2, 4, 8, 15)
+    # How long a job waits each time the storage or GitHub does not work. After the last wait it
+    # gets one more try. GitHub's limit lasts an hour.
+    postpone: tuple[timedelta, ...] = (timedelta(minutes=5), timedelta(minutes=65))
 
     @property
     def models(self) -> tuple[str, str]:
@@ -113,6 +140,8 @@ def lease_for(policy: RetryPolicy) -> timedelta:
 
 def _read_package(context: JobContext) -> FrozenPackage | str:
     """Return the package, or the reason it cannot be used."""
+    if context.package_json is None:
+        return "the job has no package"
     if context.prompt_version != PROMPT_VERSION:
         return "the package was frozen for another prompt version"
     try:
@@ -121,6 +150,8 @@ def _read_package(context: JobContext) -> FrozenPackage | str:
         return "the stored package cannot be read"
     if package_hash(package) != context.package_hash:
         return "the stored package does not match its hash"
+    if rubric_fingerprint(package.rubric) != context.rubric_fingerprint:
+        return "the stored package does not use the approved rubric"
     return package
 
 
@@ -131,10 +162,10 @@ def _check(
     if job.recoveries > MAX_RECOVERIES:
         return recovery_exhausted()
     if context.submission_state is SubmissionState.UNSUPPORTED:
-        return unsupported()
+        return unsupported(context.issues)
     package = _read_package(context)
     if isinstance(package, str):
-        return not_verified(package)
+        return not_verified(package, context.issues)
     prompt_chars = prompt_length(package)
     estimate = estimate_job_cost(
         prompt_chars=prompt_chars,
@@ -176,7 +207,7 @@ async def _claim(engine: AsyncEngine, config: WorkerConfig, clock: Clock) -> Cla
             # Unique to this claim, so a job taken over can be told apart from this one.
             worker_id=f"worker-{secrets.token_hex(8)}",
             now=now,
-            lease=lease_for(config.policy.retry),
+            lease=max(PREPARATION_TIME, lease_for(config.policy.retry)),
         )
         if job is not None:
             details = {"recoveries": job.recoveries}
@@ -184,18 +215,88 @@ async def _claim(engine: AsyncEngine, config: WorkerConfig, clock: Clock) -> Cla
         return job
 
 
-async def _prepare(
+async def _read_and_store(
+    engine: AsyncEngine, config: WorkerConfig, job: ClaimedJob, clock: Clock, *, last_try: bool
+) -> JobResult | None:
+    async with engine.connect() as connection:
+        sources = await load_sources(connection, job)
+    if sources is None:
+        return None
+    inputs = await gather(
+        sources,
+        storage=config.storage,
+        github=config.github,
+        max_chars=config.max_package_chars,
+        last_try=last_try,
+    )
+    built = await build_apart(inputs)
+    if built.package is None and may_be_our_fault(inputs):
+        return not_verified("the evidence could not be read", built.issues)
+    async with engine.begin() as connection:
+        now = await clock(connection)
+        until = now + lease_for(config.policy.retry)
+        await store_package(connection, job, built, until=until, now=now)
+    return None
+
+
+async def _freeze(
     engine: AsyncEngine, config: WorkerConfig, job: ClaimedJob, clock: Clock
+) -> JobResult | None:
+    """Read the evidence and store the package. Return a result only if that is impossible."""
+    if job.package_id is not None or job.recoveries > MAX_RECOVERIES:
+        return None
+    last_try = job.postponements >= len(config.postpone)
+    try:
+        return await _read_and_store(engine, config, job, clock, last_try=last_try)
+    except UnusableSubmissionError as exc:
+        return not_verified(str(exc))
+    except LeaseLostError:
+        raise
+    except NotReadyError as exc:
+        reason = str(exc)
+    except Exception as exc:  # noqa: BLE001 - fail closed: a defect means review
+        reason = describe_error(exc)
+        if not is_outage(exc):
+            return not_verified(f"the evidence could not be prepared: {reason}")
+    if last_try:
+        return not_verified(f"the evidence could not be read: {reason}")
+    raise NotReadyError(reason)
+
+
+async def _postpone(
+    engine: AsyncEngine, config: WorkerConfig, job: ClaimedJob, clock: Clock, reason: str
+) -> None:
+    """Leave the job for later. Nothing was frozen."""
+    wait = config.postpone[job.postponements]
+    async with engine.begin() as connection:
+        now = await clock(connection)
+        await postpone_job(connection, job, until=now + wait, now=now)
+        details = {"reason": reason, "seconds": int(wait.total_seconds())}
+        await _audit(connection, job, action="job.postponed", now=now, details=details)
+    logger.warning("job %s waits for %s: %s", job.id, wait, reason)
+
+
+async def _prepare(
+    engine: AsyncEngine,
+    config: WorkerConfig,
+    job: ClaimedJob,
+    clock: Clock,
+    refused: JobResult | None,
 ) -> tuple[JobContext, _Approved | JobResult]:
     """Check the job and reserve its cost, or return the result of a job that is not sent."""
     async with engine.begin() as connection:
+        now = await clock(connection)
+        await renew_lease(connection, job, until=now + lease_for(config.policy.retry), now=now)
         context = await load_context(connection, job)
+        if refused is not None:
+            return context, refused
         spent = await hackathon_spending(connection, context.hackathon_id)
         checked: _Approved | JobResult
         try:
             checked = _check(job, context, spent, config)
         except Exception as exc:  # noqa: BLE001 - fail closed: a defect means review
-            checked = not_verified(f"the job could not be prepared: {describe_error(exc)}")
+            note = f"the job could not be prepared: {describe_error(exc)}"
+            checked = not_verified(note, context.issues)
         if isinstance(checked, _Approved):
             await reserve_cost(connection, job, checked.estimate)
             now = await clock(connection)
@@ -204,11 +305,17 @@ async def _prepare(
         return context, checked
 
 
-async def _evaluate(approved: _Approved, config: WorkerConfig) -> tuple[JobResult, Decimal | None]:
+async def _evaluate(
+    approved: _Approved, config: WorkerConfig, issues: tuple[str, ...]
+) -> tuple[JobResult, Decimal | None]:
     """Run both evaluators. Return the result and the correction to the reserved cost."""
     try:
         evaluation = await evaluate(approved.package, *config.evaluators, policy=config.policy)
-        result = evaluated(evaluation, auto_finalization_enabled=config.auto_finalization_enabled)
+        result = evaluated(
+            evaluation,
+            auto_finalization_enabled=config.auto_finalization_enabled,
+            issues=issues,
+        )
         cost = actual_cost(
             [
                 (model, attempt.prompt_tokens, attempt.completion_tokens)
@@ -220,20 +327,28 @@ async def _evaluate(approved: _Approved, config: WorkerConfig) -> tuple[JobResul
         )
     except Exception as exc:  # noqa: BLE001 - fail closed: a defect means review
         unchanged = None if approved.estimate is None else Decimal(0)
-        return not_verified(f"the evaluation failed: {describe_error(exc)}"), unchanged
+        return not_verified(f"the evaluation failed: {describe_error(exc)}", issues), unchanged
     if cost is None or approved.estimate is None:
         return result, None
     return result, cost - approved.estimate
 
 
 async def _run(engine: AsyncEngine, config: WorkerConfig, job: ClaimedJob, clock: Clock) -> None:
-    context, checked = await _prepare(engine, config, job, clock)
+    try:
+        refused = await _freeze(engine, config, job, clock)
+    except NotReadyError as exc:
+        await _postpone(engine, config, job, clock, str(exc))
+        return
+    context, checked = await _prepare(engine, config, job, clock, refused)
     if isinstance(checked, _Approved):
-        result, cost_change = await _evaluate(checked, config)
+        result, cost_change = await _evaluate(checked, config, context.issues)
     else:
         result, cost_change = checked, Decimal(0)
 
     async def save(final: JobResult) -> None:
+        async with engine.begin() as connection:
+            now = await clock(connection)
+            await renew_lease(connection, job, until=now + SAVE_LEASE, now=now)
         async with engine.begin() as connection:
             await record_result(
                 connection,
@@ -260,7 +375,7 @@ async def _run(engine: AsyncEngine, config: WorkerConfig, job: ClaimedJob, clock
             return
         if wait is not None:
             await asyncio.sleep(wait)
-    await save(not_verified(f"the result could not be stored: {problem}"))
+    await save(not_verified(f"the result could not be stored: {problem}", context.issues))
 
 
 async def process_next(

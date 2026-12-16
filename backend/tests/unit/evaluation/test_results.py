@@ -34,7 +34,7 @@ async def _evaluated(a: Scripted, b: Scripted, *, enabled: bool = True) -> JobRe
         FixtureEvaluator("model-b", [b] * 3),
         policy=FAST,
     )
-    return evaluated(evaluation, auto_finalization_enabled=enabled)
+    return evaluated(evaluation, auto_finalization_enabled=enabled, issues=())
 
 
 async def test_an_agreeing_pair_is_verified_then_auto_finalized() -> None:
@@ -73,7 +73,15 @@ async def test_a_failed_evaluator_is_recorded_as_failed() -> None:
     ("result", "reasons"),
     [
         (blocked_by_budget("the job would exceed the cap"), ("BUDGET_CAP",)),
-        (unsupported(), ("UNSUPPORTED",)),
+        (unsupported(()), ("UNSUPPORTED",)),
+        (
+            not_verified("a reason", ("F1:MISSING",)),
+            ("VERIFICATION_MISSING", "EVIDENCE_INCOMPLETE:F1:MISSING"),
+        ),
+        (
+            unsupported(("F1:ENCRYPTED",)),
+            ("UNSUPPORTED", "EVIDENCE_INCOMPLETE:F1:ENCRYPTED"),
+        ),
         (not_verified("ValueError"), ("VERIFICATION_MISSING",)),
         (
             recovery_exhausted(),
@@ -119,3 +127,18 @@ def test_the_audit_record_of_an_unsent_job_says_why() -> None:
         "A": {"outcome": "MISSING", "status": None, "failure": None, "attempts": []},
         "B": {"outcome": "MISSING", "status": None, "failure": None, "attempts": []},
     }
+
+
+async def test_incomplete_evidence_always_goes_to_a_judge() -> None:
+    """Both evaluators can agree on a low score because neither saw the missing part (DEC-79)."""
+    evaluation = await evaluate(
+        sample_package(),
+        FixtureEvaluator("model-a", [raw_output(A82)]),
+        FixtureEvaluator("model-b", [raw_output(B85)]),
+        policy=FAST,
+    )
+    issues = ("F2:CORRUPT", "TRUNCATED")
+    result = evaluated(evaluation, auto_finalization_enabled=True, issues=issues)
+    assert result.path[-1] is JobState.SENT_FOR_REVIEW
+    assert result.reasons == ("EVIDENCE_INCOMPLETE:F2:CORRUPT", "EVIDENCE_INCOMPLETE:TRUNCATED")
+    assert result.routing.final_score is None

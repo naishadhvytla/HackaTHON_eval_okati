@@ -16,6 +16,7 @@ from app.intake.github import (
     MAX_TREE_ENTRIES,
     InvalidRepositoryUrlError,
     RepositoryRef,
+    account_of,
     github_client,
     parse_repository_url,
     read_repository,
@@ -265,3 +266,27 @@ async def test_a_server_that_never_finishes_is_given_up() -> None:
         async with asyncio.timeout(2):  # without the limit, this test fails instead of hanging
             result = await read_repository(client, REF, time_limit=0.01)
     assert result == Repository(problem="UNAVAILABLE")
+
+
+async def test_a_refused_token_is_named_so_that_it_can_be_replaced() -> None:
+    assert (await read(FakeGitHub(repo=httpx.Response(401)), TOKEN)).problem == "TOKEN_REFUSED"
+
+
+@pytest.mark.parametrize(
+    ("url", "account"),
+    [
+        ("https://github.com/asha-codes/campus-queue", "asha-codes"),
+        ("https://github.com/asha-codes", "asha-codes"),
+        ("github.com/asha-codes/campus-queue", "asha-codes"),
+        ("http://www.github.com/asha-codes?tab=repositories", "asha-codes"),
+        ("https://gist.github.com/asha-codes/1", "asha-codes"),
+        ("https://github.com/asha_codes", None),  # GitHub has no such account
+        ("https://example.test/github.com", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_the_account_is_known_however_the_address_is_written(
+    url: str | None, account: str | None
+) -> None:
+    assert account_of(url) == account

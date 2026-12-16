@@ -36,10 +36,15 @@ _REPOSITORY_URL: Final = re.compile(
     r"([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)/([a-z0-9._-]{1,100})/?",
     re.IGNORECASE | re.ASCII,
 )
+_ACCOUNT_URL: Final = re.compile(
+    r"(?:https?://)?(?:www\.|gist\.)?github\.com/([a-z0-9][a-z0-9-]{0,38})(?![\w-])",
+    re.IGNORECASE | re.ASCII,
+)
 _WAITS: Final = (1.0, 3.0)  # seconds before the second and the third try
 _MAX_REDIRECTS: Final = 2
 _REDIRECTS: Final = frozenset({301, 302, 307, 308})
 _OK: Final = 200
+_UNAUTHORIZED: Final = 401  # our token is wrong or has expired
 _FORBIDDEN: Final = 403
 _NOT_FOUND: Final = 404
 _CONFLICT: Final = 409  # the answer for a repository without any commit
@@ -89,6 +94,12 @@ def parse_repository_url(url: str) -> RepositoryRef:
         msg = "Enter the address of a GitHub repository, like https://github.com/owner/name."
         raise InvalidRepositoryUrlError(msg)
     return RepositoryRef(owner=match[1], name=name)
+
+
+def account_of(url: str | None) -> str | None:
+    """The account in a GitHub address. It is known even if the address is not a repository."""
+    match = _ACCOUNT_URL.match((url or "").strip())
+    return match[1] if match else None
 
 
 def github_client(
@@ -159,7 +170,11 @@ class _Reader:
             if status == _OK:
                 return body
             if status < _SERVER_ERROR:
-                codes = {_NOT_FOUND: "NOT_FOUND", _CONFLICT: "EMPTY"}
+                codes = {
+                    _NOT_FOUND: "NOT_FOUND",
+                    _CONFLICT: "EMPTY",
+                    _UNAUTHORIZED: "TOKEN_REFUSED",
+                }
                 raise _ProblemError(codes.get(status, "UNAVAILABLE"))
             if wait is not None:
                 await self.sleep(wait)

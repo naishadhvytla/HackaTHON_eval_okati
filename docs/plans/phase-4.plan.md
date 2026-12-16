@@ -23,7 +23,7 @@ The parts that need no Supabase project come first.
 | 4.7 | Preparing a submission in the worker: read files, build and store the package (the redactor must be given the repository owner and the college's sites from `college_sites`, with a test), start the evaluation; the database also checks that the rubric is approved | FR-05(d), FR-07 | no |
 | 4.8 | API foundation: errors, settings, rate limits, storage and email adapters with local versions | SEC-04, SEC-06 to SEC-08 | no |
 | 4.9 | Sign-in and roles: JWT checks, first administrator, role changes. Per-user row policies must not hide rows from the triggers that look up a submission | FR-01, SEC-01, SEC-02, TC-01, TC-02 | only for the live check |
-| 4.10 | Hackathons, rubrics, teams, submissions. Uploading and submitting are separate transactions that lock the submission first, so a double click cannot deadlock | FR-02 to FR-04, TC-03, TC-06 | no |
+| 4.10 | Hackathons, rubrics, teams, submissions. Uploading and submitting are separate transactions that lock the submission first, so a double click cannot deadlock. Approving a rubric locks the hackathon first | FR-02 to FR-04, TC-03, TC-06 | no |
 | 4.11 | Review, correction, release, spot check, administration, making an account anonymous (DEC-87) | FR-14 to FR-16, TC-21 to TC-24 | no |
 
 Sign-in can be built and tested without Supabase by signing test tokens with a local key pair. Only the check against the real service needs the project.
@@ -68,6 +68,15 @@ A file that is encrypted, corrupt, empty or too slow raises `UnreadableFileError
 - **Pre-scan:** runs on the cleaned text before it is split, so a phrase cannot hide across two units.
 - **Truncation:** whole units are dropped from the end and recorded.
 - **No readable evidence:** form fields and a file tree alone do not count, so the submission is UNSUPPORTED (TC-05).
+
+### 4.7 Preparing a submission
+
+- **Start:** the job is created at once. It needs a submitted project, a hackathon in its evaluation stage, an approved rubric and a spot check that has not been drawn.
+- **Worker:** claim the job, read GitHub and the files, build the package, freeze it, then evaluate it (DEC-88).
+- **Outages:** the job waits and is tried again, up to three tries (DEC-89).
+- **No score:** the reason is stored with the decision, so that the judge sees it.
+- **Missing evidence:** reason code `EVIDENCE_INCOMPLETE`, always a judge. The database refuses an automatic result for such a job.
+- **No evidence:** the submission becomes UNSUPPORTED, and the judge sees why each file could not be read.
 
 ## Decisions
 

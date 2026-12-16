@@ -45,6 +45,7 @@ from sqlalchemy.orm import DeclarativeBase
 
 from app.domain.states import HackathonState, JobState, RubricState, SubmissionState
 from app.intake.limits import MAX_FILE_BYTES
+from app.intake.validate import FileKind
 from app.verification.decide import D_THRESHOLD, Decision
 from app.verification.gates import ValidationStatus
 from app.verification.outcomes import FailureKind
@@ -233,6 +234,12 @@ rubrics = Table(
     _ts("approved_at", nullable=True, now=False),
     _ts("created_at"),
     UniqueConstraint("hackathon_id", "version"),
+    Index(
+        "uq_rubrics_one_approved",
+        "hackathon_id",
+        unique=True,
+        postgresql_where=text(f"state = '{RubricState.APPROVED.value}'"),
+    ),
     _enum("state", RubricState),
     CheckConstraint(
         "state = 'DRAFT' OR (fingerprint IS NOT NULL AND approved_by IS NOT NULL)",
@@ -307,10 +314,11 @@ submission_files = Table(
     _fk("submission_id", "submissions.id"),
     Column("storage_path", Text),  # NULL once the file has been deleted, like its name
     Column("original_name", Text),
-    Column("content_type", Text, nullable=False),
+    Column("kind", Text, nullable=False),
     Column("size_bytes", BigInteger, nullable=False),
     Column("sha256", Text, nullable=False),
     _ts("uploaded_at"),
+    _enum("kind", FileKind),
     CheckConstraint(f"size_bytes > 0 AND size_bytes <= {MAX_FILE_BYTES}", name="size_limit"),
     CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256_format"),
     CheckConstraint(
@@ -321,20 +329,17 @@ evaluation_packages = Table(
     "evaluation_packages",
     m,
     _pk(),
-    _fk("submission_id", "submissions.id", index=False),
+    # One per submission (FR-06). Two teams may share a hash: a package names no team (SEC-13).
+    _only("submission_id", "submissions.id"),
     _fk("rubric_id", "rubrics.id"),
     Column("package_hash", Text, nullable=False),
     Column("prompt_version", Text, nullable=False),
     # Canonical JSON, exactly as hashed. NULL once the text has been deleted (SEC-10).
     Column("package_json", Text),
-    # What the judge must know about the evidence, such as "F2:CORRUPT" (DEC-79).
-    Column("issues", JSONB, nullable=False, server_default="[]"),
     Column("hidden_characters", Integer, nullable=False, server_default="0"),
     Column("redactions", JSONB, nullable=False, server_default="{}"),  # counts by label
     _ts("created_at"),
-    # Per submission: packages carry no team identity (SEC-13), so two teams can share a hash.
-    UniqueConstraint("submission_id", "package_hash"),
-    UniqueConstraint("id", "submission_id"),
+    UniqueConstraint("id", "submission_id", "rubric_id"),
     CheckConstraint(
         "package_hash = 'sha256:' || encode(sha256(convert_to(package_json, 'UTF8')), 'hex')",
         name="hash_matches_package",
@@ -346,21 +351,33 @@ evaluation_jobs = Table(
     _pk(),
     # One evaluation per submission, ever: a second would be a second chance (BR-09).
     _only("submission_id", "submissions.id"),
-    Column("package_id", Uuid, nullable=False, index=True),
+    _fk("rubric_id", "rubrics.id"),  # the approved one when the evaluation was started
+    # The worker freezes the package and sets it once. It stays NULL if there is no evidence.
+    Column("package_id", Uuid, index=True),
+    # What the judge must know about the evidence, such as "F2:CORRUPT" (DEC-79).
+    Column("issues", JSONB, nullable=False, server_default="[]"),
     Column("idempotency_key", Text, nullable=False, unique=True),
     Column("state", Text, nullable=False, server_default=JobState.PENDING.value),
     Column("recoveries", Integer, nullable=False, server_default="0"),
     # US dollars: the estimate while the job runs, then the actual cost. NULL means unknown.
     Column("cost", Numeric(asdecimal=True), server_default="0"),
+    # How often the job had to wait for the storage or GitHub, and until when (DEC-89).
+    Column("postponements", Integer, nullable=False, server_default="0"),
+    _ts("not_before", nullable=True, now=False),
     _ts("locked_until", nullable=True, now=False),
     Column("locked_by", Text),
     _ts("created_at"),
     _ts("updated_at"),
     _enum("state", JobState),
     ForeignKeyConstraint(
-        ["package_id", "submission_id"],
-        ["evaluation_packages.id", "evaluation_packages.submission_id"],
+        ["package_id", "submission_id", "rubric_id"],
+        [
+            "evaluation_packages.id",
+            "evaluation_packages.submission_id",
+            "evaluation_packages.rubric_id",
+        ],
         ondelete="RESTRICT",
+        name="fk_evaluation_jobs_package",
     ),
     CheckConstraint("recoveries >= 0", name="recoveries_not_negative"),
     CheckConstraint("cost >= 0 AND cost < 'Infinity'::numeric", name="cost_range"),
@@ -452,6 +469,7 @@ verification_results = Table(
     Column("gap_limit", Numeric(asdecimal=True), nullable=False),
     Column("final_score", Numeric(asdecimal=True)),
     Column("method", Text),
+    Column("note", Text),  # why nothing was evaluated, for the judge
     _ts("created_at"),
     _enum("decision", Decision),
     CheckConstraint(

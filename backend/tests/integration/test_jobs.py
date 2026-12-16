@@ -8,28 +8,31 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db.jobs import ClaimedJob, claim_next_job, create_job
-from tests.support.database import seed_package
+from tests.support.builders import sample_rubric
+from tests.support.database import approve_rubric, seed_draft
 
 pytestmark = pytest.mark.integration
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 LEASE = timedelta(minutes=5)
 
 
-async def _package(engine: AsyncEngine) -> tuple[uuid.UUID, uuid.UUID]:
+async def _submission(engine: AsyncEngine) -> tuple[uuid.UUID, uuid.UUID]:
+    """A submission and the approved rubric of its hackathon."""
     async with engine.begin() as connection:
-        seed = await seed_package(connection)
-    return seed.submission, seed.package
+        seed = await seed_draft(connection)
+        await approve_rubric(connection, seed, sample_rubric())
+    return seed.submission, seed.rubric
 
 
 async def test_tc08_triggering_the_same_job_twice_creates_one_job(engine: AsyncEngine) -> None:
-    submission, package = await _package(engine)
+    submission, rubric = await _submission(engine)
     async with engine.begin() as c:
         first, created = await create_job(
-            c, submission_id=submission, package_id=package, idempotency_key="job:k1"
+            c, submission_id=submission, rubric_id=rubric, idempotency_key="job:k1"
         )
     async with engine.begin() as c:
         second, created_again = await create_job(
-            c, submission_id=submission, package_id=package, idempotency_key="job:k1"
+            c, submission_id=submission, rubric_id=rubric, idempotency_key="job:k1"
         )
     assert (created, created_again) == (True, False)
     assert first == second
@@ -37,9 +40,9 @@ async def test_tc08_triggering_the_same_job_twice_creates_one_job(engine: AsyncE
 
 async def test_two_workers_never_claim_the_same_job(engine: AsyncEngine) -> None:
     for key in ("job:k1", "job:k2"):
-        submission, package = await _package(engine)
+        submission, rubric = await _submission(engine)
         async with engine.begin() as c:
-            await create_job(c, submission_id=submission, package_id=package, idempotency_key=key)
+            await create_job(c, submission_id=submission, rubric_id=rubric, idempotency_key=key)
 
     async def claim(worker: str) -> uuid.UUID | None:
         async with engine.begin() as c:
@@ -53,10 +56,10 @@ async def test_two_workers_never_claim_the_same_job(engine: AsyncEngine) -> None
 
 
 async def test_an_expired_lease_is_recovered_and_counted(engine: AsyncEngine) -> None:
-    submission, package = await _package(engine)
+    submission, rubric = await _submission(engine)
     async with engine.begin() as c:
         job, _ = await create_job(
-            c, submission_id=submission, package_id=package, idempotency_key="job:k1"
+            c, submission_id=submission, rubric_id=rubric, idempotency_key="job:k1"
         )
 
     async def claim(worker: str, minutes: int) -> ClaimedJob | None:
@@ -64,6 +67,6 @@ async def test_an_expired_lease_is_recovered_and_counted(engine: AsyncEngine) ->
         async with engine.begin() as c:
             return await claim_next_job(c, worker_id=worker, now=moment, lease=LEASE)
 
-    assert await claim("w1", 0) == ClaimedJob(job, submission, package, 0, "w1")
+    assert await claim("w1", 0) == ClaimedJob(job, submission, rubric, None, 0, "w1")
     assert await claim("w2", 1) is None
-    assert await claim("w2", 6) == ClaimedJob(job, submission, package, 1, "w2")
+    assert await claim("w2", 6) == ClaimedJob(job, submission, rubric, None, 1, "w2")

@@ -2,7 +2,7 @@
 
 import uuid
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import insert, update
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -13,13 +13,18 @@ from app.db.models import (
     rubric_criteria,
     rubrics,
     submissions,
+    team_members,
     teams,
+    user_profiles,
     users,
 )
+from app.db.rubrics import load_rubric
 from app.package.hashing import canonical_json, package_hash, rubric_fingerprint
 from app.package.models import FrozenPackage
+from app.verification.models import Rubric
 from tests.support.builders import sample_package
 
+MOMENT = datetime(2026, 12, 15, tzinfo=UTC)
 # What a team types in (FR-04). Invented, like everything else here.
 DETAILS = {
     "title": "Synthetic project",
@@ -41,14 +46,16 @@ class Seed:
     package: uuid.UUID
 
 
-async def seed_package(
-    connection: AsyncConnection, package: FrozenPackage | None = None, *, like: Seed | None = None
-) -> Seed:
-    """Insert a hackathon, a DRAFT rubric, a team, its draft submission and a frozen package.
+# The member of every seeded team. None of this may ever reach an evaluator (SEC-13).
+MEMBER_NAME = "Asha Rao"
+COLLEGE = "Hilltop College"
+
+
+async def seed_draft(connection: AsyncConnection, *, like: Seed | None = None) -> Seed:
+    """Insert a hackathon, a DRAFT rubric, a team with one member and its draft submission.
 
     ``like`` adds another team to the hackathon of an earlier seed, with the same rubric.
     """
-    package = package or sample_package()
     seed = Seed(*(uuid.uuid4() for _ in range(6)))
     if like is not None:
         seed = replace(seed, user=like.user, hackathon=like.hackathon, rubric=like.rubric)
@@ -68,16 +75,35 @@ async def seed_package(
         insert(teams).values(
             id=seed.team,
             hackathon_id=seed.hackathon,
-            name=str(seed.team),
+            name=f"Team {seed.team.hex[:8]}",
             join_code=str(seed.team),
             created_by=seed.user,
         )
+    )
+    member = uuid.uuid4()
+    await connection.execute(
+        insert(users).values(id=member, email=f"asha.{member.hex[:8]}@student.hilltop.edu")
+    )
+    await connection.execute(
+        insert(user_profiles).values(user_id=member, display_name=MEMBER_NAME, college=COLLEGE)
+    )
+    await connection.execute(
+        insert(team_members).values(team_id=seed.team, hackathon_id=seed.hackathon, user_id=member)
     )
     await connection.execute(
         insert(submissions).values(
             id=seed.submission, hackathon_id=seed.hackathon, team_id=seed.team, **DETAILS
         )
     )
+    return seed
+
+
+async def seed_package(
+    connection: AsyncConnection, package: FrozenPackage | None = None, *, like: Seed | None = None
+) -> Seed:
+    """A draft submission and a frozen package for it, which no job uses yet."""
+    package = package or sample_package()
+    seed = await seed_draft(connection, like=like)
     await connection.execute(
         insert(evaluation_packages).values(
             id=seed.package,
@@ -91,39 +117,60 @@ async def seed_package(
     return seed
 
 
-async def seed_ready(
-    connection: AsyncConnection, package: FrozenPackage, *, like: Seed | None = None
-) -> Seed:
-    """A seed ready for evaluation: its rubric is APPROVED and its submission is SUBMITTED."""
-    seed = await seed_package(connection, package, like=like)
-    if like is None:
-        await connection.execute(
-            insert(rubric_criteria),
-            [
-                {
-                    "rubric_id": seed.rubric,
-                    "criterion_id": criterion.criterion_id,
-                    "name": criterion.name,
-                    "max_marks": criterion.max_marks,
-                    "position": position,
-                }
-                for position, criterion in enumerate(package.rubric.criteria)
-            ],
-        )
-        await connection.execute(
-            update(rubrics)
-            .where(rubrics.c.id == seed.rubric)
-            .values(
-                version=package.rubric.version,
-                state="APPROVED",
-                fingerprint=rubric_fingerprint(package.rubric),
-                approved_by=seed.user,
-            )
-        )
-    moment = datetime(2026, 12, 15, tzinfo=UTC)
+async def approve_rubric(
+    connection: AsyncConnection, seed: Seed, rubric: Rubric, *, fingerprint: str | None = None
+) -> None:
+    """Approve the seeded rubric. The fingerprint is the stored rubric's unless one is given."""
+    await connection.execute(
+        insert(rubric_criteria),
+        [
+            {
+                "rubric_id": seed.rubric,
+                "position": position,
+                **criterion.model_dump(exclude={"bands"}),
+                "bands": [band.model_dump() for band in criterion.bands],
+            }
+            for position, criterion in enumerate(rubric.criteria)
+        ],
+    )
+    this = rubrics.c.id == seed.rubric
+    await connection.execute(update(rubrics).where(this).values(version=rubric.version))
+    fingerprint = fingerprint or rubric_fingerprint(await load_rubric(connection, seed.rubric))
+    await connection.execute(
+        update(rubrics)
+        .where(this)
+        .values(state="APPROVED", fingerprint=fingerprint, approved_by=seed.user)
+    )
+
+
+async def open_evaluation(connection: AsyncConnection, seed: Seed) -> None:
+    """Take the hackathon through its stages, up to the one in which jobs can start."""
+    this = hackathons.c.id == seed.hackathon
+    await connection.execute(
+        update(hackathons)
+        .where(this)
+        .values(starts_at=MOMENT - timedelta(days=2), submission_deadline=MOMENT)
+    )
+    for state in ("PUBLISHED", "SUBMISSIONS_CLOSED", "EVALUATION"):
+        await connection.execute(update(hackathons).where(this).values(state=state))
+
+
+async def submit(connection: AsyncConnection, seed: Seed) -> None:
     await connection.execute(
         update(submissions)
         .where(submissions.c.id == seed.submission)
-        .values(state="SUBMITTED", submitted_at=moment, consent_at=moment)
+        .values(state="SUBMITTED", submitted_at=MOMENT, consent_at=MOMENT)
     )
+
+
+async def seed_ready(
+    connection: AsyncConnection, package: FrozenPackage, *, like: Seed | None = None
+) -> Seed:
+    """A seed whose evaluation can start: approved rubric, open evaluation, submitted project."""
+    seed = await seed_package(connection, package, like=like)
+    if like is None:
+        fingerprint = rubric_fingerprint(package.rubric)
+        await approve_rubric(connection, seed, package.rubric, fingerprint=fingerprint)
+        await open_evaluation(connection, seed)
+    await submit(connection, seed)
     return seed

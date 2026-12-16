@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -39,6 +40,11 @@ def at(moment: datetime) -> Callable[[AsyncConnection], Awaitable[datetime]]:
     return clock
 
 
+def _no_github(request: httpx.Request) -> httpx.Response:
+    msg = f"nothing should be fetched, but {request.url} was"
+    raise AssertionError(msg)
+
+
 def config(a: Scripted, b: Scripted, *more_b: Scripted, **options: Any) -> WorkerConfig:
     """Evaluator A repeats one response. B plays a script and repeats its last response."""
     script_b = [b, *more_b]
@@ -50,6 +56,8 @@ def config(a: Scripted, b: Scripted, *more_b: Scripted, **options: Any) -> Worke
         "providers": ("provider-a", "provider-b"),
         "auto_finalization_enabled": True,
         "policy": FAST,
+        "storage": NoFiles(),
+        "github": httpx.AsyncClient(transport=httpx.MockTransport(_no_github)),
         "save_retry_seconds": (0, 0),
         "poll_seconds": 0.01,
         "error_seconds": 0.01,
@@ -86,23 +94,42 @@ class Evaluator:
         )
 
 
+class NoFiles:
+    """Storage that holds nothing. The worker must not need it for a package that is frozen."""
+
+    async def read(self, path: str) -> bytes | None:
+        msg = f"nothing should be read, but {path} was"
+        raise AssertionError(msg)
+
+
 async def start(engine: AsyncEngine, seed: Seed) -> tuple[uuid.UUID, bool]:
+    """Start the evaluation, as an organizer does. The worker still has to freeze the package."""
     async with engine.begin() as connection:
         return await start_evaluation(
             connection,
             submission_id=seed.submission,
-            package_id=seed.package,
             actor_id=str(seed.user),
             actor_role="ORGANIZER",
             now=NOW,
         )
 
 
+async def use_package(engine: AsyncEngine, seed: Seed) -> None:
+    """Give the job the seeded package, as if the worker had already frozen it."""
+    await change(
+        engine,
+        "UPDATE evaluation_jobs SET package_id = :p WHERE submission_id = :s",
+        p=seed.package,
+        s=seed.submission,
+    )
+
+
 async def ready(engine: AsyncEngine, *, like: Seed | None = None, **package: Any) -> Seed:
-    """Seed one submission and start its evaluation."""
+    """Seed one submission, start its evaluation and give it a frozen package."""
     async with engine.begin() as connection:
         seed = await seed_ready(connection, sample_package(**package), like=like)
     await start(engine, seed)
+    await use_package(engine, seed)
     return seed
 
 

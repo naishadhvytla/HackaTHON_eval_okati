@@ -1,5 +1,6 @@
 """Drawing the spot-check sample from stored results (FR-13, TC-28)."""
 
+import asyncio
 from decimal import Decimal
 
 import pytest
@@ -8,9 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.review.spot_check import SpotCheckSample
 from app.review.spot_check_store import draw_spot_check
-from tests.support.builders import A80, A82, B85, B85_01, raw_output
-from tests.support.database import Seed
-from tests.support.worker import NOW, at, config, events, ready, rows
+from tests.support.builders import A80, A82, B85, B85_01, raw_output, sample_package
+from tests.support.database import Seed, seed_ready
+from tests.support.worker import NOW, at, config, events, ready, rows, start
 from worker.runner import process_next
 
 pytestmark = pytest.mark.integration
@@ -81,6 +82,27 @@ async def test_the_sample_waits_until_every_job_has_finished(engine: AsyncEngine
         await _draw(engine, seed, "1")
     await process_next(engine, config(raw_output(A82), raw_output(B85)), clock=at(NOW))
     assert (await _draw(engine, seed, "1")).population == 2
+
+
+async def test_an_evaluation_cannot_start_while_the_sample_is_drawn(engine: AsyncEngine) -> None:
+    """The start waits for the draw, and is then refused (DEC-71)."""
+    seed = await _evaluated_hackathon(engine, agreeing=1)
+    async with engine.begin() as connection:
+        late = await seed_ready(connection, sample_package(), like=seed)
+    async with engine.begin() as drawing:
+        await draw_spot_check(
+            drawing,
+            hackathon_id=seed.hackathon,
+            share=Decimal(1),
+            actor_id=str(seed.user),
+            actor_role="ORGANIZER",
+            now=NOW,
+        )
+        starting = asyncio.create_task(start(engine, late))
+        done, _ = await asyncio.wait({starting}, timeout=0.5)
+        assert not done, "the start must wait for the draw to finish"
+    with pytest.raises(ValueError, match="spot check has been drawn"):
+        await starting
 
 
 async def test_a_hackathon_with_nothing_auto_finalized_has_an_empty_sample(

@@ -21,8 +21,8 @@ from app.audit.chain import GENESIS_HASH, next_hash
 from app.audit.store import append_audit
 from app.db.jobs import claim_next_job, create_job
 from app.db.models import APP_ROLE, APPEND_ONLY, Base
-from tests.support.builders import sample_package
-from tests.support.database import Seed, seed_package
+from tests.support.builders import sample_package, sample_rubric
+from tests.support.database import Seed, approve_rubric, seed_package
 from tests.support.worker import NOW
 
 pytestmark = pytest.mark.integration
@@ -47,12 +47,15 @@ async def _seed(engine: AsyncEngine, **package: Any) -> Seed:
 
 async def _job(engine: AsyncEngine, seed: Seed, key: str = "job:k1") -> uuid.UUID:
     async with engine.begin() as connection:
-        job, _ = await create_job(
-            connection,
-            submission_id=seed.submission,
-            package_id=seed.package,
-            idempotency_key=key,
-        )
+        return await _create_job(connection, seed, key)
+
+
+async def _create_job(connection: AsyncConnection, seed: Seed, key: str) -> uuid.UUID:
+    """A job needs an approved rubric, so this approves the seeded one."""
+    await approve_rubric(connection, seed, sample_rubric())
+    job, _ = await create_job(
+        connection, submission_id=seed.submission, rubric_id=seed.rubric, idempotency_key=key
+    )
     return job
 
 
@@ -230,12 +233,7 @@ async def test_h1_the_app_role_can_do_its_own_work(engine: AsyncEngine) -> None:
     async with engine.begin() as connection:
         await connection.execute(text(f"SET LOCAL ROLE {APP_ROLE}"))
         seed = await seed_package(connection)
-        job, _ = await create_job(
-            connection,
-            submission_id=seed.submission,
-            package_id=seed.package,
-            idempotency_key="job:k1",
-        )
+        job = await _create_job(connection, seed, "job:k1")
         claimed = await claim_next_job(
             connection, worker_id="w1", now=NOW, lease=timedelta(minutes=5)
         )
@@ -475,14 +473,9 @@ async def test_m1_a_submission_must_belong_to_its_teams_hackathon(engine: AsyncE
 async def test_m1_a_job_must_use_its_own_submissions_package(engine: AsyncEngine) -> None:
     seed = await _seed(engine)
     other = await _seed(engine, problem_statement="another problem")
-    with pytest.raises(DBAPIError, match="fk_evaluation_jobs_package_id"):
-        await _run(
-            engine,
-            "INSERT INTO evaluation_jobs (submission_id, package_id, idempotency_key) "
-            "VALUES (:s, :p, 'k')",
-            s=seed.submission,
-            p=other.package,
-        )
+    await _job(engine, seed)
+    with pytest.raises(DBAPIError, match="fk_evaluation_jobs_package"):
+        await _run(engine, "UPDATE evaluation_jobs SET package_id = :p", p=other.package)
 
 
 async def test_m2_two_teams_with_identical_content_can_both_be_evaluated(

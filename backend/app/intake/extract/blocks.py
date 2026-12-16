@@ -19,6 +19,9 @@ class Unreadable(StrEnum):
     NO_TEXT = "NO_TEXT"
     TOO_LARGE = "TOO_LARGE"
     TIMED_OUT = "TIMED_OUT"
+    READER_FAILED = "READER_FAILED"  # the process that reads files ended without an answer
+    MISSING = "MISSING"  # not in storage any more
+    CHANGED = "CHANGED"  # not the file that was uploaded
 
 
 class UnreadableFileError(Exception):

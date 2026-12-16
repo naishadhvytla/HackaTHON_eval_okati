@@ -13,9 +13,10 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.domain.states import HACKATHON, JOB, SUBMISSION, JobState, StateMachine
-from tests.support.builders import sample_package
+from tests.support.builders import A82, B85, raw_output, sample_package
 from tests.support.database import DETAILS, Seed, seed_package, seed_ready
-from tests.support.worker import change, rows, start
+from tests.support.worker import NOW, at, change, config, ready, rows, start
+from worker.runner import process_next
 
 pytestmark = pytest.mark.integration
 
@@ -35,8 +36,8 @@ async def _submitted(engine: AsyncEngine) -> Seed:
 async def _add_file(engine: AsyncEngine, seed: Seed) -> None:
     await change(
         engine,
-        "INSERT INTO submission_files (submission_id, storage_path, original_name, content_type, "
-        "size_bytes, sha256) VALUES (:s, 'a/b', 'report.pdf', 'application/pdf', 9, :h)",
+        "INSERT INTO submission_files (submission_id, storage_path, original_name, kind, "
+        "size_bytes, sha256) VALUES (:s, 'a/b', 'report.pdf', 'PDF', 9, :h)",
         s=seed.submission,
         h="0" * 64,
     )
@@ -95,11 +96,8 @@ async def _can_move(engine: AsyncEngine, table: str, current: str, target: str) 
 async def test_m7_the_database_allows_exactly_the_moves_of_the_state_machine(
     engine: AsyncEngine, table: str, machine: StateMachine[Any], expected: Moves
 ) -> None:
-    await start(engine, await _submitted(engine))
-    await change(
-        engine,
-        "UPDATE hackathons SET starts_at = now(), submission_deadline = now() + interval '1 day'",
-    )
+    await ready(engine)  # a finished job has the outputs and the decision that a final state needs
+    await process_next(engine, config(raw_output(A82), raw_output(B85)), clock=at(NOW))
     states = [state.value for state in machine.states]
     allowed = {
         (current, target)
@@ -121,8 +119,9 @@ async def test_m7_the_database_allows_exactly_the_moves_of_the_state_machine(
         "INSERT INTO submissions (hackathon_id, team_id, state, submitted_at, consent_at, title, "
         "abstract, alignment, technologies) SELECT hackathon_id, id, 'AUTO_FINALIZED', now(), "
         "now(), 't', 'a', 'a', 't' FROM teams",
-        "INSERT INTO evaluation_jobs (submission_id, package_id, idempotency_key, state) "
-        "SELECT submission_id, id, 'k', 'AUTO_FINALIZED' FROM evaluation_packages",
+        "INSERT INTO evaluation_jobs (submission_id, rubric_id, package_id, idempotency_key, "
+        "state) SELECT submission_id, rubric_id, id, 'k', 'AUTO_FINALIZED' "
+        "FROM evaluation_packages",
     ],
     ids=["hackathon", "rubric", "submission", "job"],
 )
@@ -298,12 +297,14 @@ async def test_m10_an_account_goes_with_its_profile_unless_it_has_a_history(
 ) -> None:
     seed = await _draft(engine)
     await change(engine, "INSERT INTO users (id, email) VALUES (gen_random_uuid(), 'new@x.test')")
-    await change(
-        engine, "INSERT INTO user_profiles (user_id, display_name) SELECT id, 'n' FROM users"
-    )
-    await change(engine, "INSERT INTO user_roles (user_id, role) SELECT id, 'STUDENT' FROM users")
+    for sql in (
+        "INSERT INTO user_profiles (user_id, display_name) SELECT id, 'n' FROM users",
+        "INSERT INTO user_roles (user_id, role) SELECT id, 'STUDENT' FROM users",
+    ):
+        await change(engine, f"{sql} WHERE email = 'new@x.test'")
+    before = await rows(engine, "SELECT user_id FROM user_profiles")
     await change(engine, "DELETE FROM users WHERE email = 'new@x.test'")
-    assert len(await rows(engine, "SELECT user_id FROM user_profiles")) == 1
-    assert len(await rows(engine, "SELECT user_id FROM user_roles")) == 1
+    assert len(await rows(engine, "SELECT user_id FROM user_profiles")) == len(before) - 1
+    assert await rows(engine, "SELECT user_id FROM user_roles") == []
     with pytest.raises(DBAPIError, match="violates"):
         await change(engine, "DELETE FROM users WHERE id = :u", u=seed.user)

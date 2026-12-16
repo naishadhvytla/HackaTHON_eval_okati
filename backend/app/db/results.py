@@ -24,10 +24,9 @@ from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.audit.store import append_audit
-from app.db.jobs import ClaimedJob, JobContext, jobs
+from app.db.jobs import ClaimedJob, JobContext, jobs, renew_lease, update_own_job
 from app.db.models import (
     criterion_scores,
-    evaluation_jobs,
     evaluations,
     evidence_references,
     submissions,
@@ -47,10 +46,6 @@ from app.verification.scoring import server_total
 MAX_MODEL_NAME_CHARS: Final = 200
 
 
-class LeaseLostError(RuntimeError):
-    """Another worker took the job over, so this worker's result must not be stored."""
-
-
 async def record_result(  # noqa: PLR0913 - one argument per fact about the finished job
     connection: AsyncConnection,
     job: ClaimedJob,
@@ -62,11 +57,13 @@ async def record_result(  # noqa: PLR0913 - one argument per fact about the fini
     gap_limit: Decimal,
     now: datetime,
 ) -> None:
-    await _finish_job(connection, job, result.path[-1], cost_change, now)
+    await renew_lease(connection, job, until=now, now=now)  # locks the job, or it is not ours
     runs = (result.run_a, result.run_b)
     for slot, run, name in zip(("A", "B"), runs, evaluators, strict=True):
         await _insert_evaluation(connection, job, context, slot=slot, run=run, name=name)
     await _insert_decision(connection, job, result, gap_limit)
+    # After the outputs and the decision: the database wants to see them first.
+    await _finish_job(connection, job, result.path[-1], cost_change, now)
     submission_state = await _move_submission(connection, job, result.submission_state, now)
     # Last, because its lock makes every other audited transaction wait.
     await append_audit(
@@ -96,22 +93,17 @@ async def _finish_job(
     cost_change: Decimal | None,
     now: datetime,
 ) -> None:
-    finished = await connection.execute(
-        update(evaluation_jobs)
-        .where(jobs.id == job.id)
-        .where(jobs.state == JobState.PENDING.value)
-        .where(jobs.locked_by == job.worker_id)
-        .values(
-            state=state.value,
-            cost=None if cost_change is None else jobs.cost + cost_change,
-            locked_by=None,
-            locked_until=None,
-            updated_at=now,
-        )
+    await update_own_job(
+        connection,
+        job,
+        {
+            "state": state.value,
+            "cost": None if cost_change is None else jobs.cost + cost_change,
+            "locked_by": None,
+            "locked_until": None,
+            "updated_at": now,
+        },
     )
-    if finished.rowcount != 1:
-        msg = f"job {job.id} was taken over by another worker"
-        raise LeaseLostError(msg)
 
 
 def _gate(gate: GateResult) -> dict[str, object]:
@@ -220,6 +212,7 @@ async def _insert_decision(
             gap_limit=gap_limit,
             final_score=result.routing.final_score,
             method=result.routing.method,
+            note=result.note or None,
         )
     )
 

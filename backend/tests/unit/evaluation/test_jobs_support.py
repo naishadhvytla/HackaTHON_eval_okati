@@ -15,7 +15,6 @@ from app.evaluation.idempotency import job_key
 
 KEY_PARTS = {
     "submission_id": "sub-1",
-    "package_hash": "sha256:" + "a" * 64,
     "rubric_version": "CAA-HACK-GEN@1.0",
     "prompt_version": "dual-lens-eval-1.0",
 }
@@ -37,8 +36,8 @@ def test_any_part_changes_the_key(field: str) -> None:
 
 def test_key_parts_cannot_run_together() -> None:
     # "ab" + "c" must not collide with "a" + "bc".
-    first = job_key(**{**KEY_PARTS, "submission_id": "ab", "package_hash": "c"})
-    second = job_key(**{**KEY_PARTS, "submission_id": "a", "package_hash": "bc"})
+    first = job_key(**{**KEY_PARTS, "submission_id": "ab", "rubric_version": "c"})
+    second = job_key(**{**KEY_PARTS, "submission_id": "a", "rubric_version": "bc"})
     assert first != second
 
 

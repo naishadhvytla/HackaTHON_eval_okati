@@ -32,8 +32,8 @@ async def _released(engine: AsyncEngine, days_ago: str, *, like: Seed | None = N
     await change(engine, "ALTER TABLE submission_files DISABLE TRIGGER USER")
     await change(
         engine,
-        "INSERT INTO submission_files (submission_id, storage_path, original_name, content_type, "
-        "size_bytes, sha256) VALUES (:s, :p, 'asha.pdf', 'application/pdf', 9, repeat('0', 64))",
+        "INSERT INTO submission_files (submission_id, storage_path, original_name, kind, "
+        "size_bytes, sha256) VALUES (:s, :p, 'asha.pdf', 'PDF', 9, repeat('0', 64))",
         s=seed.submission,
         p=f"files/{seed.submission}",
     )
@@ -229,8 +229,8 @@ async def test_a_late_release_starts_the_time_again(engine: AsyncEngine) -> None
         "UPDATE submissions SET state = 'SUBMITTED'",
         "UPDATE submissions SET abstract = 'new'",
         "UPDATE submissions SET raw_text_deleted_at = NULL",
-        "INSERT INTO submission_files (submission_id, storage_path, original_name, content_type, "
-        "size_bytes, sha256) SELECT id, 'p', 'n', 't', 9, repeat('0', 64) FROM submissions",
+        "INSERT INTO submission_files (submission_id, storage_path, original_name, kind, "
+        "size_bytes, sha256) SELECT id, 'p', 'n', 'PDF', 9, repeat('0', 64) FROM submissions",
     ],
 )
 async def test_a_draft_whose_text_is_gone_cannot_be_used_again(

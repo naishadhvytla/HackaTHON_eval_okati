@@ -27,6 +27,9 @@ playwright-report/
 test-results/
 blob-report/
 
+# ---- Uploaded files on a development computer
+.storage/
+
 # ---- Gold set: real graded student work never goes in git (only templates do)
 gold/data/
 gold/**/*.private.*

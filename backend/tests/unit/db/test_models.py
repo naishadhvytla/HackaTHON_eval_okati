@@ -69,7 +69,7 @@ def test_every_srs_entity_and_extra_table_exists() -> None:
         ("manual_reviews", ("job_id",)),
         ("verification_results", ("job_id",)),
         ("audit_logs", ("row_hash",)),
-        ("evaluation_packages", ("submission_id", "package_hash")),
+        ("evaluation_packages", ("submission_id",)),
         ("criterion_scores", ("evaluation_id", "criterion_id")),
         ("evidence_references", ("criterion_score_id", "unit_id")),
         ("audit_logs", ("previous_hash",)),

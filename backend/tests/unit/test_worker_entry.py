@@ -3,14 +3,17 @@
 import asyncio
 import logging
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import SecretStr
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app import config as app_config
 from app.config import ConfigurationError, Settings
-from app.db.engine import build_engine, describe_error
+from app.db.engine import build_engine, describe_error, is_outage
 from scripts import audit_check
 from worker import __main__ as entry
 from worker.runner import WorkerConfig
@@ -26,6 +29,7 @@ def settings(**values: Any) -> Settings:
         "evaluator_b_model": "b",
         "evaluator_b_provider": "pb",
         "database_url": SecretStr(URL),
+        "storage_dir": Path(__file__).parent,
     }
     return Settings(_env_file=None, **(defaults | values))
 
@@ -65,6 +69,31 @@ def test_an_error_is_described_without_its_text() -> None:
     assert describe_error(ValueError("student text")) == "ValueError"
 
 
+class FailedError(Exception):
+    def __init__(self, sqlstate: str | None) -> None:
+        super().__init__()
+        self.sqlstate = sqlstate
+
+
+@pytest.mark.parametrize(
+    ("error", "outage"),
+    [
+        (DBAPIError("", {}, FailedError(None)), True),  # the connection broke
+        (DBAPIError("", {}, FailedError("55P03")), True),  # a lock took too long
+        (DBAPIError("", {}, FailedError("40P01")), True),  # a deadlock
+        (DBAPIError("", {}, FailedError("23505")), False),  # the data is refused, again and again
+        (DBAPIError("", {}, FailedError("23001")), False),
+        (DBAPIError("", {}, FailedError("42501")), False),
+        (ConnectionRefusedError(), True),
+        (MemoryError(), True),
+        (PoolTimeoutError(), True),
+        (ValueError(), False),
+    ],
+)
+def test_only_an_outage_is_worth_trying_again(error: Exception, outage: bool) -> None:
+    assert is_outage(error) is outage
+
+
 type Loader = Callable[[], Settings]
 
 
@@ -92,6 +121,14 @@ def test_the_worker_refuses_to_run_on_fixtures(
     _use(monkeypatch, settings)
     assert entry.main() == 2
     assert "EVALUATOR_MODE=live" in capsys.readouterr().out
+
+
+def test_the_worker_needs_a_folder_for_uploaded_files(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _use(monkeypatch, lambda: settings(**LIVE, storage_dir=None))
+    assert entry.main() == 2
+    assert "STORAGE_DIR" in capsys.readouterr().out
 
 
 def _role_problem(monkeypatch: pytest.MonkeyPatch, problem: str | None) -> None:

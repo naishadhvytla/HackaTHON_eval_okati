@@ -68,7 +68,7 @@ Tests and demo mode use recorded evaluator outputs, so they need no API key.
    CREATE ROLE dual_lens_login LOGIN PASSWORD 'choose-one' IN ROLE dual_lens_app;
    ```
 
-5. **Run the worker.** It calls the real evaluators, so it needs `EVALUATOR_MODE=live` and the gateway settings.
+5. **Run the worker.** It calls the real evaluators, so it needs `EVALUATOR_MODE=live` and the gateway settings. It also needs `STORAGE_DIR`, the private folder for uploaded files. For example, create `.storage` in this project and put its full path in `.env`.
 
    ```powershell
    cd backend; uv run python -m worker

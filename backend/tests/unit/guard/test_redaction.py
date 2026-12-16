@@ -178,6 +178,37 @@ def test_a_link_to_the_teams_college_is_removed() -> None:
     assert redact(before, identity) == after
 
 
+@pytest.mark.parametrize(
+    ("text", "after"),
+    [
+        ("We study at Hilltop, in HIT.", "We study at [COLLEGE], in [COLLEGE]."),
+        ("hilltop students", "[COLLEGE] students"),
+        ("a cache hit", "a cache hit"),  # the short form only in capitals
+        ("Hit the button", "Hit the button"),
+    ],
+)
+def test_short_forms_of_the_college_are_removed(text: str, after: str) -> None:
+    identity = Identity(colleges=("Hilltop Institute of Technology",), sites=("hilltop.edu",))
+    assert redact(text, identity) == after
+
+
+@pytest.mark.parametrize(
+    ("identity", "text"),
+    [
+        (Identity(sites=("vit.ac.in",)), "A ViT model"),  # a vision transformer, not the college
+        (Identity(sites=("microsoft.com",)), "Microsoft Azure"),  # a member's employer
+        (Identity(colleges=("Rural Academy of Management",)), "8 GB of RAM"),
+        (Identity(colleges=("Anna University",)), "AU"),  # too short to mean anything
+    ],
+)
+def test_short_forms_do_not_damage_technical_text(identity: Identity, text: str) -> None:
+    assert redact(text, identity) == text
+
+
+def test_a_short_site_name_is_removed_in_capitals() -> None:
+    assert redact("The VIT campus", Identity(sites=("vit.ac.in",))) == "The [COLLEGE] campus"
+
+
 def test_logins_search_terms_and_tokens_never_leave_with_a_link() -> None:
     before = "https://user:secret@x.test/a/b?token=abc&q=1#me"
     assert redact(before, Identity()) == "https://x.test/a/b"
@@ -272,10 +303,13 @@ def test_blank_and_tiny_identifiers_are_ignored() -> None:
 
 
 def test_hostile_text_cannot_make_redaction_slow() -> None:
-    started = time.monotonic()
+    """A pattern that tries every combination needs minutes for this. The time is the processor
+    time of this program, so a busy computer does not matter.
+    """
+    started = time.process_time()
     for text in ("a" * 300_000, "a." * 150_000, "9 " * 150_000, "www." * 75_000, "Asha " * 60_000):
         redact(text)
-    assert time.monotonic() - started < 10
+    assert time.process_time() - started < 30
 
 
 LETTERS = st.text(alphabet="bcdfghjklmnpqrstvwxz", min_size=4, max_size=10)

@@ -57,7 +57,7 @@ def _nest_deeply(_kind: str, _data: bytes, sender: Connection) -> None:
         (_hang, Unreadable.TIMED_OUT),
         (_stall_halfway, Unreadable.TIMED_OUT),
         (_nest_deeply, Unreadable.CORRUPT),
-        (_die, Unreadable.CORRUPT),
+        (_die, Unreadable.READER_FAILED),
         (_talk_nonsense, Unreadable.CORRUPT),
     ],
 )

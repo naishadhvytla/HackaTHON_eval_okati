@@ -13,6 +13,7 @@ hand-written:
 - An audit row must continue the hash chain (FR-18).
 - A hackathon, rubric, submission and job start in their first state and move only as the state
   machines in ``app.domain.states`` allow (a test compares them).
+- A job uses the approved rubric of its hackathon and one package, which is set once (BR-09).
 - A submission and its files cannot change once it is submitted (FR-04). 180 days after release,
   or after the deadline if it is never released, its text can be deleted and nothing else (SEC-10).
 - Row-level security is on everywhere and Supabase's API roles have no access.
@@ -231,6 +232,51 @@ END
 $$;
 """
 
+# A job uses the rubric that was approved when it started, and one package. A second package would be
+# a second chance (BR-09). FOR SHARE keeps the rubric approved until the job is stored. The package
+# and the problems of the evidence are written once. A job becomes final without a judge only if two
+# valid outputs and the decision are already stored and no evidence is missing (FR-11, DEC-79).
+GUARD_JOB = """
+CREATE FUNCTION guard_job() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+    may_change text[] := ARRAY[
+        'state', 'recoveries', 'cost', 'postponements', 'not_before', 'locked_until', 'locked_by',
+        'updated_at'];
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        PERFORM FROM public.rubrics r
+            JOIN public.submissions s ON s.hackathon_id = r.hackathon_id
+            WHERE r.id = NEW.rubric_id AND s.id = NEW.submission_id AND r.state = 'APPROVED'
+            FOR SHARE OF r;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'a job needs the approved rubric of its hackathon'
+                USING ERRCODE = 'restrict_violation';
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF OLD.state = 'PENDING' AND OLD.package_id IS NULL AND OLD.issues = '[]' THEN
+        may_change := may_change || ARRAY['package_id', 'issues'];
+    END IF;
+    IF NEW.state = 'AUTO_FINALIZED' AND OLD.state = 'PENDING' AND NOT (
+        NEW.package_id IS NOT NULL AND NEW.issues = '[]'
+        AND EXISTS (
+            SELECT FROM public.verification_results
+                WHERE job_id = OLD.id AND decision = 'AUTO_FINALIZED')
+        AND 2 = (
+            SELECT count(*) FROM public.evaluations
+                WHERE job_id = OLD.id AND validation_status = 'VALID'))
+    THEN
+        RAISE EXCEPTION 'job % is final only with two valid outputs, a decision and all evidence',
+            OLD.id USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF to_jsonb(NEW) - may_change = to_jsonb(OLD) - may_change THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'job % cannot be changed this way', OLD.id USING ERRCODE = 'restrict_violation';
+END
+$$;
+"""
+
 # Comparing whole rows means a column added later is protected without editing this function. The
 # row is already locked here, so no criterion can change between the sum and the approval.
 GUARD_RUBRIC = """
@@ -354,6 +400,7 @@ FUNCTIONS = {
     "guard_submission": GUARD_SUBMISSION,
     "guard_submission_files": GUARD_SUBMISSION_FILES,
     "guard_package": GUARD_PACKAGE,
+    "guard_job": GUARD_JOB,
     "guard_audit_chain": GUARD_AUDIT_CHAIN,
 }
 
@@ -385,6 +432,7 @@ def _create_triggers() -> None:
         _trigger(f"{table}_state", "BEFORE INSERT OR UPDATE", table, "guard_state", *moves)
     # A deleted job would make room for a second evaluation (BR-09).
     _trigger("evaluation_jobs_no_delete", "BEFORE DELETE", "evaluation_jobs", "forbid_change")
+    _trigger("evaluation_jobs_usage", "BEFORE INSERT OR UPDATE", "evaluation_jobs", "guard_job")
     _trigger("submissions_lock", "BEFORE UPDATE OR DELETE", "submissions", "guard_submission")
     _trigger(
         "submission_files_lock",
@@ -701,6 +749,13 @@ def upgrade() -> None:
         ),
     )
     op.create_index(op.f("ix_rubrics_approved_by"), "rubrics", ["approved_by"], unique=False)
+    op.create_index(
+        "uq_rubrics_one_approved",
+        "rubrics",
+        ["hackathon_id"],
+        unique=True,
+        postgresql_where=sa.text("state = 'APPROVED'"),
+    )
     op.create_table(
         "teams",
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
@@ -929,9 +984,6 @@ def upgrade() -> None:
         sa.Column("package_hash", sa.Text(), nullable=False),
         sa.Column("prompt_version", sa.Text(), nullable=False),
         sa.Column("package_json", sa.Text(), nullable=True),
-        sa.Column(
-            "issues", postgresql.JSONB(astext_type=sa.Text()), server_default="[]", nullable=False
-        ),
         sa.Column("hidden_characters", sa.Integer(), server_default="0", nullable=False),
         sa.Column(
             "redactions",
@@ -963,13 +1015,12 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_evaluation_packages")),
         sa.UniqueConstraint(
-            "id", "submission_id", name=op.f("uq_evaluation_packages_id_submission_id")
-        ),
-        sa.UniqueConstraint(
+            "id",
             "submission_id",
-            "package_hash",
-            name=op.f("uq_evaluation_packages_submission_id_package_hash"),
+            "rubric_id",
+            name=op.f("uq_evaluation_packages_id_submission_id_rubric_id"),
         ),
+        sa.UniqueConstraint("submission_id", name=op.f("uq_evaluation_packages_submission_id")),
     )
     op.create_index(
         op.f("ix_evaluation_packages_rubric_id"), "evaluation_packages", ["rubric_id"], unique=False
@@ -980,7 +1031,7 @@ def upgrade() -> None:
         sa.Column("submission_id", sa.Uuid(), nullable=False),
         sa.Column("storage_path", sa.Text(), nullable=True),
         sa.Column("original_name", sa.Text(), nullable=True),
-        sa.Column("content_type", sa.Text(), nullable=False),
+        sa.Column("kind", sa.Text(), nullable=False),
         sa.Column("size_bytes", sa.BigInteger(), nullable=False),
         sa.Column("sha256", sa.Text(), nullable=False),
         sa.Column(
@@ -988,6 +1039,10 @@ def upgrade() -> None:
             sa.DateTime(timezone=True),
             server_default=sa.text("now()"),
             nullable=False,
+        ),
+        sa.CheckConstraint(
+            "kind IN ('PDF', 'DOCX', 'PPTX', 'MARKDOWN')",
+            name=op.f("ck_submission_files_kind_valid"),
         ),
         sa.CheckConstraint(
             "sha256 ~ '^[0-9a-f]{64}$'", name=op.f("ck_submission_files_sha256_format")
@@ -1017,11 +1072,17 @@ def upgrade() -> None:
         "evaluation_jobs",
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
         sa.Column("submission_id", sa.Uuid(), nullable=False),
-        sa.Column("package_id", sa.Uuid(), nullable=False),
+        sa.Column("rubric_id", sa.Uuid(), nullable=False),
+        sa.Column("package_id", sa.Uuid(), nullable=True),
+        sa.Column(
+            "issues", postgresql.JSONB(astext_type=sa.Text()), server_default="[]", nullable=False
+        ),
         sa.Column("idempotency_key", sa.Text(), nullable=False),
         sa.Column("state", sa.Text(), server_default="PENDING", nullable=False),
         sa.Column("recoveries", sa.Integer(), server_default="0", nullable=False),
         sa.Column("cost", sa.Numeric(), server_default="0", nullable=True),
+        sa.Column("postponements", sa.Integer(), server_default="0", nullable=False),
+        sa.Column("not_before", sa.DateTime(timezone=True), nullable=True),
         sa.Column("locked_until", sa.DateTime(timezone=True), nullable=True),
         sa.Column("locked_by", sa.Text(), nullable=True),
         sa.Column(
@@ -1051,9 +1112,19 @@ def upgrade() -> None:
             "recoveries >= 0", name=op.f("ck_evaluation_jobs_recoveries_not_negative")
         ),
         sa.ForeignKeyConstraint(
-            ["package_id", "submission_id"],
-            ["evaluation_packages.id", "evaluation_packages.submission_id"],
-            name=op.f("fk_evaluation_jobs_package_id_submission_id_evaluation_packages"),
+            ["package_id", "submission_id", "rubric_id"],
+            [
+                "evaluation_packages.id",
+                "evaluation_packages.submission_id",
+                "evaluation_packages.rubric_id",
+            ],
+            name="fk_evaluation_jobs_package",
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ["rubric_id"],
+            ["rubrics.id"],
+            name=op.f("fk_evaluation_jobs_rubric_id_rubrics"),
             ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
@@ -1075,6 +1146,9 @@ def upgrade() -> None:
     )
     op.create_index(
         op.f("ix_evaluation_jobs_package_id"), "evaluation_jobs", ["package_id"], unique=False
+    )
+    op.create_index(
+        op.f("ix_evaluation_jobs_rubric_id"), "evaluation_jobs", ["rubric_id"], unique=False
     )
     op.create_table(
         "evaluations",
@@ -1271,6 +1345,7 @@ def upgrade() -> None:
         sa.Column("gap_limit", sa.Numeric(), nullable=False),
         sa.Column("final_score", sa.Numeric(), nullable=True),
         sa.Column("method", sa.Text(), nullable=True),
+        sa.Column("note", sa.Text(), nullable=True),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
@@ -1374,6 +1449,7 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_manual_reviews_judge_id"), table_name="manual_reviews")
     op.drop_table("manual_reviews")
     op.drop_table("evaluations")
+    op.drop_index(op.f("ix_evaluation_jobs_rubric_id"), table_name="evaluation_jobs")
     op.drop_index(op.f("ix_evaluation_jobs_package_id"), table_name="evaluation_jobs")
     op.drop_index(
         "ix_evaluation_jobs_claim",
@@ -1395,6 +1471,11 @@ def downgrade() -> None:
     op.drop_table("rubric_criteria")
     op.drop_index(op.f("ix_teams_created_by"), table_name="teams")
     op.drop_table("teams")
+    op.drop_index(
+        "uq_rubrics_one_approved",
+        table_name="rubrics",
+        postgresql_where=sa.text("state = 'APPROVED'"),
+    )
     op.drop_index(op.f("ix_rubrics_approved_by"), table_name="rubrics")
     op.drop_table("rubrics")
     op.drop_index(op.f("ix_benchmark_runs_hackathon_id"), table_name="benchmark_runs")

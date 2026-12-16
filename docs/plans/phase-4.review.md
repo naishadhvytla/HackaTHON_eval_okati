@@ -82,3 +82,38 @@
 ### Not accepted
 
 - **"`start.py` takes `FOR KEY SHARE` and can deadlock."** SQLAlchemy sends `FOR NO KEY UPDATE`, as explained in [`phase-3.review.md`](phase-3.review.md).
+
+## Slice 4.7: preparing submissions in the worker
+
+Four reviewers read the change on 16 Dec 2026, before it was committed: `silent-failure-hunter`, `security-reviewer`, `database-reviewer` and `python-reviewer`. The Python review also covered the deletion code of slice 4.6. Nothing was critical. Nineteen protections were then broken on purpose, one at a time, and the tests caught every one.
+
+### Fixed
+
+| Found by | Severity | Finding | Fix |
+|---|---|---|---|
+| own check | high | On Windows, if the process that reads a file was stopped while it was starting, the worker waited for it forever. | It also watches the process itself (`fbc3ccc`). |
+| silent failures | high | A reader that was too slow or was stopped, and a damaged copy in our storage, counted against the team at once. | Tried again twice before it counts (DEC-89). |
+| silent failures | high | A package the database refuses was read and built again for every recovery. | Only an outage is tried again. Anything else goes to a judge at once. |
+| database | high | The list of evidence problems could be emptied before a result became final. | It is written once. The database also wants two valid outputs and the decision before it accepts an automatic result. |
+| silent failures | medium | Waiting and crashing shared one counter, so a long outage used up the tries. With GitHub as the only evidence, the submission became UNSUPPORTED. | Counted apart. An outage never makes a submission UNSUPPORTED. |
+| silent failures | medium | The reason why nothing was scored was only in the audit log. | It is stored with the decision, for the judge. |
+| silent failures | medium | During a slow save the job's lease could run out, and another worker would have called the evaluators again. | The lease is renewed before every try, and no statement can run or wait longer than 30 s. |
+| security, Python | medium | On Windows, a path such as `\evil.txt` left the storage folder. | Only paths of the exact form this program writes are accepted. |
+| security | medium | Building a very large package stopped all other work of the worker. | Large packages are built in a process of their own. |
+| security | medium | Short forms of a college stayed in the text. | Its initials and the name in its web address are removed. Short ones only in capitals, because `ViT` is also a model. |
+| database | medium | A second package could be stored for a submission. | One package per submission. |
+| database | medium | Text could be deleted while it was being frozen. | Storing the package checks again and locks the submission. |
+| Python | low | A caller could forget to pass the evidence problems on, and a wrong `STORAGE_DIR` was noticed only job by job. | The argument is required. The worker does not start without the folder. |
+
+### Planned
+
+- **Approving a rubric** must lock the hackathon first, so that a start at the same moment sees the new version: slice 4.10.
+
+### Accepted, with reasons
+
+- **The application can move a hackathon's deadline.** Organizers may extend it. A mistyped one cannot delete new work (DEC-86).
+- **The text of a waiting job can be deleted** once it is due, 180 days after the deadline. The job then goes to a judge.
+
+### Not accepted
+
+- **"The spot-check draw does not wait for a start."** It was tried with hand-written SQL that uses a weaker lock than the program does. `test_an_evaluation_cannot_start_while_the_sample_is_drawn` proves the opposite.

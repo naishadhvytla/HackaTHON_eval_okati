@@ -61,6 +61,16 @@ rocky rod rust sage scala sharp shell silver sol star sterling storm swift teal 
 vector wolf
 """
 _ALSO_WORDS: Final = frozenset(_WORD_NAMES.split())
+_SHORT_LETTERS: Final = 4
+_SMALL: Final = frozenset({"and", "at", "for", "in", "of", "the"})
+_ACADEMIC: Final = re.compile(r"edu|(?:ac|edu|res)\.[a-z]{2}")
+# Short forms that mean something else in a project.
+_TECHNICAL_NAMES: Final = """
+AES API APK APP AWS CDN CLI CNN CPU CSS CSV DNS GAN GCP GIT GPS GPU GUI HTML IDE IOT JSON JWT LLM
+LSTM MCP MIT MVC NFC NLP OCR ORM PDF PWA RAG RAM RFID RNN ROM SDK SMS SQL SSH SVM TLS URL USB VPN
+XML YAML
+"""
+_TECHNICAL: Final = frozenset(_TECHNICAL_NAMES.split())
 
 # Every repetition is bounded, so no text can make these slow.
 _LOCAL: Final = r"(?<![\w.+-])[\w.+-]{1,64}"
@@ -133,6 +143,30 @@ def _people(names: Iterable[str]) -> Iterator[str]:
             yield _phrase([word])
 
 
+def _short_forms(colleges: Iterable[str], sites: Iterable[str]) -> Iterator[str]:
+    """``HIT`` for Hilltop Institute of Technology, and ``hilltop`` from its site hilltop.edu.
+
+    Only in capitals if it is short: a VIT student may well write about a ViT model.
+    """
+    for college in colleges:
+        initials = "".join(word[0] for word in _words(college) if word.casefold() not in _SMALL)
+        yield from _in_capitals(initials)
+    for site in sites:
+        name, _, ending = site.partition(".")
+        if not _ACADEMIC.fullmatch(ending):
+            continue  # a member's employer, whose name can be an ordinary word in a project
+        if len(name) > _SHORT_LETTERS:
+            yield from _phrases([name])
+        else:
+            yield from _in_capitals(name)
+
+
+def _in_capitals(short: str) -> Iterator[str]:
+    capitals = short.upper()
+    if len(capitals) >= MIN_NAME_LETTERS and capitals not in _TECHNICAL:
+        yield f"{_START}{re.escape(capitals)}{_END}"
+
+
 def _sites(sites: Iterable[str]) -> Iterator[str]:
     for site in sites:
         yield rf"(?i:(?<![\w.@-])(?:[\w-]{{1,63}}\.){{0,4}}{re.escape(site)}(?![\w-]|\.\w))"
@@ -168,7 +202,11 @@ class Redactor:
             "URL": [_URL],
             "ACCOUNT": _longest_first(_phrases(known.accounts)),
             "TEAM": _longest_first(_phrases(known.teams)),
-            "COLLEGE": _longest_first([*_phrases(known.colleges), *_sites(known.sites)]),
+            # The short forms come last: they are part of the longer ones.
+            "COLLEGE": [
+                *_longest_first([*_phrases(known.colleges), *_sites(known.sites)]),
+                *_longest_first(_short_forms(known.colleges, known.sites)),
+            ],
             "PERSON": _longest_first(_people(known.people)),
             "PHONE": [_PHONE],
         }

@@ -5,10 +5,12 @@ from collections.abc import AsyncIterator
 from decimal import Decimal
 
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import URL
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from app.db.engine import role_problem
+from app.config import Settings
+from app.db.engine import build_engine, role_problem
 from app.db.models import APP_ROLE
 from app.review.spot_check_store import draw_spot_check
 from tests.support.builders import A82, B85, raw_output
@@ -58,3 +60,26 @@ async def test_only_the_limited_login_passes_the_role_check(
     )
     await change(engine, f"ALTER TABLE benchmark_runs OWNER TO {LOGIN}")
     assert await role_problem(app_engine) == "the database login owns the tables"
+
+
+async def test_no_statement_can_wait_or_run_forever(migrated: URL) -> None:
+    """A worker that waits too long would lose its job to another one."""
+    configured = build_engine(
+        Settings(
+            _env_file=None,
+            database_url=SecretStr(migrated.render_as_string(hide_password=False)),
+            evaluator_a_model="a",
+            evaluator_a_provider="pa",
+            evaluator_b_model="b",
+            evaluator_b_provider="pb",
+        )
+    )
+    try:
+        limits = await rows(
+            configured,
+            "SELECT current_setting('lock_timeout') AS waiting, "
+            "current_setting('statement_timeout') AS running",
+        )
+    finally:
+        await configured.dispose()
+    assert limits == [{"waiting": "10s", "running": "30s"}]

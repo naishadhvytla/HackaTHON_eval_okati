@@ -2,8 +2,9 @@
 
 A crafted file can make a parser run for hours or use all the memory. The parser therefore runs in
 its own process, with a time limit, with a memory limit where the system supports one, and without
-the environment variables that hold this program's keys. If the process is too slow, crashes or
-sends nonsense, the file is unreadable and a judge decides.
+the environment variables that hold this program's keys. If the process sends nonsense, the file is
+unreadable and a judge decides. If it is too slow or crashes, the file may be bad or this computer
+may be too busy: the caller tries again before it counts (DEC-89).
 
 The answer comes back as plain JSON, never as a pickled object: unpickling would let a parser that
 was taken over run code here.
@@ -90,9 +91,11 @@ def extract_safely(
         if not receiver.poll():
             raise EOFError
         return _understand(receiver.recv_bytes(MAX_ANSWER_BYTES))
-    except (EOFError, OSError, ValueError, TypeError, RecursionError, ValidationError):
-        code = Unreadable.TIMED_OUT if too_slow.is_set() else Unreadable.CORRUPT
+    except (EOFError, OSError):
+        code = Unreadable.TIMED_OUT if too_slow.is_set() else Unreadable.READER_FAILED
         raise UnreadableFileError(code) from None
+    except (ValueError, TypeError, RecursionError, ValidationError):
+        raise UnreadableFileError(Unreadable.CORRUPT) from None
     finally:
         deadline.cancel()
         process.kill()

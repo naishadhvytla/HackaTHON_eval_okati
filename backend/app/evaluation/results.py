@@ -106,7 +106,14 @@ class JobResult:
         }
 
 
-def evaluated(evaluation: JobEvaluation, *, auto_finalization_enabled: bool) -> JobResult:
+def _incomplete(issues: tuple[str, ...]) -> tuple[Reason, ...]:
+    """Two evaluators can agree because neither saw the missing part, so a judge decides."""
+    return tuple(Reason(ReasonCode.EVIDENCE_INCOMPLETE, issue) for issue in issues)
+
+
+def evaluated(
+    evaluation: JobEvaluation, *, auto_finalization_enabled: bool, issues: tuple[str, ...]
+) -> JobResult:
     return JobResult(
         run_a=evaluation.run_a,
         run_b=evaluation.run_b,
@@ -116,6 +123,7 @@ def evaluated(evaluation: JobEvaluation, *, auto_finalization_enabled: bool) -> 
             submission_supported=True,
             budget_blocked=False,
             auto_finalization_enabled=auto_finalization_enabled,
+            escalations=_incomplete(issues),
         ),
         boundary=evaluation.boundary,
     )
@@ -149,14 +157,14 @@ def blocked_by_budget(note: str) -> JobResult:
     return _unscored(over_budget=True, note=note)
 
 
-def unsupported() -> JobResult:
+def unsupported(issues: tuple[str, ...]) -> JobResult:
     """The submission has no readable evidence, so it never gets an AI score (BR-06)."""
-    return _unscored(supported=False)
+    return _unscored(supported=False, escalations=_incomplete(issues))
 
 
-def not_verified(note: str) -> JobResult:
-    """The job could not be evaluated, for example because its package is unreadable."""
-    return _unscored(note=note)
+def not_verified(note: str, issues: tuple[str, ...] = ()) -> JobResult:
+    """The job could not be evaluated. The note tells the judge why."""
+    return _unscored(note=note, escalations=_incomplete(issues))
 
 
 def recovery_exhausted() -> JobResult:
@@ -168,4 +176,5 @@ def recovery_exhausted() -> JobResult:
             Reason(ReasonCode.EVALUATOR_A_FAILED, subject),
             Reason(ReasonCode.EVALUATOR_B_FAILED, subject),
         ),
+        note="the worker stopped too often while it had this job",
     )

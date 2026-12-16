@@ -16,7 +16,7 @@ Where the result differs from the plan below:
 - **Reviewer suggestion not taken:** `manual_reviews.final_score` stays nullable, because a judge may leave an unsupported submission unscored (DEC-24).
 - **M5:** no index on `hackathons(state)`. There will be a handful of hackathons, so it would never be used.
 
-M7 (state transitions) and M10 (`ON DELETE`) were done in slice 4.6 (DEC-85, DEC-87). Still open, for Phase 4: M9 (helpers for per-user policies, slice 4.9) and the M1 check that a package's rubric is APPROVED (slice 4.7).
+M7 (state transitions) and M10 (`ON DELETE`) were done in slice 4.6 (DEC-85, DEC-87). The M1 check that a job uses an APPROVED rubric was done in slice 4.7. Still open, for Phase 4: M9 (helpers for per-user policies, slice 4.9).
 
 ## Must fix before CHECKPOINT 3
 
