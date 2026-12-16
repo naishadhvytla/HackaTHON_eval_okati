@@ -398,6 +398,8 @@ async def test_nothing_is_sent_if_a_name_could_not_be_removed(
     engine: AsyncEngine, damage: str, note: str
 ) -> None:
     project = await _project(engine)
+    # Only the owner of the database can still do this to a submitted project.
+    await change(engine, "ALTER TABLE team_members DISABLE TRIGGER USER")
     await change(engine, damage)
     worker = project.worker()
     await process_next(engine, worker, clock=at(NOW))

@@ -91,7 +91,14 @@ A file that is encrypted, corrupt, empty or too slow raises `UnreadableFileError
 - **Tokens:** checked on our server with Supabase's public keys (DEC-95).
 - **In an endpoint:** `SignedIn` gives the account, and `require_role(...)` also asks for a role. All work for a person happens inside `as_person(engine, account.id)`.
 - **In the database:** `PERSONAL` in migration 0001 says for each table what a person sees, adds and changes (DEC-96). A new table needs a line there, and a test fails without it.
-- **For slice 4.10:** a student cannot see a team before joining it and cannot lock a hackathon's row, because the rules hide both. Joining by code and checking the deadline need a database function, or a step without a named person that checks the rights first.
+
+### 4.10 Hackathons, rubrics, teams and submissions
+
+- **Where things are:** the endpoints in `app/api/`, the steps they call in `app/db/{hackathons,rubrics,teams,submissions,monitor}.py`. A step refuses with `RefusedError` (409) or `NoAccessError` (403), and the message is shown to the person.
+- **Locks:** what changes a team or its project locks the submission first, then the hackathon. What changes a hackathon or its rubric locks the hackathon. Starting locks the hackathon and then only projects that nobody else uses.
+- **Without a named person:** joining, leaving and starting. Each checks the rights itself, and its comment says why.
+- **Request bodies** are built on `Form`, which refuses unknown fields.
+- **For slice 4.11:** a judge must not get the work of their own team. Completing a hackathon is still missing.
 
 ## Decisions
 

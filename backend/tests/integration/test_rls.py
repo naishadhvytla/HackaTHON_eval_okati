@@ -107,6 +107,19 @@ async def _ids(engine: AsyncEngine, person: uuid.UUID, sql: str) -> set[uuid.UUI
         return set(await connection.scalars(text(sql)))
 
 
+async def _open(engine: AsyncEngine, state: str = "PUBLISHED", hours: int = 1) -> None:
+    """Every hackathon gets this stage, and a deadline this many hours from now."""
+    await change(engine, "ALTER TABLE hackathons DISABLE TRIGGER USER")
+    await change(
+        engine,
+        "UPDATE hackathons SET state = :s, starts_at = now() - interval '9 days', "
+        "submission_deadline = now() + make_interval(hours => :h)",
+        s=state,
+        h=hours,
+    )
+    await change(engine, "ALTER TABLE hackathons ENABLE TRIGGER USER")
+
+
 async def test_tc02_a_student_sees_only_the_own_team(app_engine: AsyncEngine, world: World) -> None:
     member = world.member
     assert await _ids(app_engine, member, "SELECT id FROM submissions") == {world.first.submission}
@@ -174,6 +187,7 @@ async def test_students_do_not_see_drafts(
     engine: AsyncEngine, app_engine: AsyncEngine, world: World
 ) -> None:
     """FR-02(a), and a rubric that is still being written."""
+    await _open(engine)
     await change(
         engine,
         "INSERT INTO hackathons (title, problem_statement, owner_id) VALUES ('draft', 'p', :u)",
@@ -342,6 +356,7 @@ async def test_each_role_can_take_only_its_own_steps(
         "judge": world.judge,
         "stranger": world.stranger,
     }
+    await _open(engine)
     submission, taken = world.first.submission, {name: set[tuple[str, str]]() for name in people}
     key = "id" if table == "submissions" else "submission_id"
     for current, targets in machine.transitions.items():
@@ -357,6 +372,7 @@ async def test_each_role_can_take_only_its_own_steps(
 async def test_only_the_team_writes_its_draft(
     engine: AsyncEngine, app_engine: AsyncEngine, world: World
 ) -> None:
+    await _open(engine)
     await _force(engine, "submissions", "DRAFT", world.first.submission)
     sql = f"UPDATE submissions SET title = 'New' WHERE id = '{world.first.submission}'"
     assert await _changed(app_engine, world.member, sql) == 1
@@ -429,13 +445,15 @@ async def test_teams_are_made_only_while_the_hackathon_is_open(
         f"VALUES ('{world.first.hackathon}', 'Late', 'late-code', '{world.stranger}')"
     )
     for state, made in (("SUBMISSIONS_CLOSED", 0), ("PUBLISHED", 1)):
-        await change(engine, "ALTER TABLE hackathons DISABLE TRIGGER USER")
-        await change(engine, "UPDATE hackathons SET state = :s", s=state)
-        await change(engine, "ALTER TABLE hackathons ENABLE TRIGGER USER")
+        await _open(engine, state)
         assert await _changed(app_engine, world.stranger, sql) == made
 
 
-async def test_nobody_joins_a_team_without_its_code(app_engine: AsyncEngine, world: World) -> None:
+async def test_nobody_joins_a_team_without_its_code(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    await _open(engine)
+    await _force(engine, "submissions", "DRAFT", world.elsewhere.submission)
     for ending in ("", " ON CONFLICT DO NOTHING"):
         sql = (
             "INSERT INTO team_members (team_id, hackathon_id, user_id) VALUES "
@@ -554,3 +572,138 @@ async def test_what_a_person_sees_is_worked_out_once_for_each_query(
         assert "hashed SubPlan" in text_, table
         per_row = re.search(r"Filter: .*(sees_|visible_|managed_|reviewed_|my_)", text_)
         assert per_row is None, text_
+
+
+@pytest.mark.parametrize(
+    ("state", "hours", "changed"),
+    [("PUBLISHED", 1, 1), ("PUBLISHED", -1, 0), ("SUBMISSIONS_CLOSED", 1, 0)],
+)
+async def test_tc03_the_database_knows_the_deadline_too(  # noqa: PLR0917
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    world: World,
+    state: str,
+    hours: int,
+    changed: int,
+) -> None:
+    await _open(engine, state, hours)
+    await _force(engine, "submissions", "DRAFT", world.first.submission)
+    for change_ in ("title = 'New'", "state = 'SUBMITTED'"):
+        sql = f"UPDATE submissions SET {change_} WHERE id = '{world.first.submission}'"
+        assert await _changed(app_engine, world.member, sql) == changed
+
+
+async def test_only_the_owner_approves_a_rubric(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    """FR-03(d). Not even an administrator, and nobody in someone else's name."""
+    owner, administrator = world.first.user, world.administrator
+    await change(engine, "ALTER TABLE rubrics DISABLE TRIGGER USER")
+    await change(engine, "UPDATE rubrics SET state = 'DRAFT'")
+    await change(engine, "ALTER TABLE rubrics ENABLE TRIGGER USER")
+
+    def approve(by: uuid.UUID) -> str:
+        return (
+            f"UPDATE rubrics SET state = 'APPROVED', fingerprint = 'f', approved_by = '{by}' "
+            f"WHERE id = '{world.first.rubric}'"
+        )
+
+    assert await _changed(app_engine, administrator, approve(administrator)) == 0
+    assert await _changed(app_engine, administrator, approve(owner)) == 0
+    assert await _changed(app_engine, owner, approve(administrator)) == 0
+    assert await _changed(app_engine, owner, approve(owner)) == 1
+
+
+async def test_students_see_open_hackathons_and_their_own(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    """FR-02(a). Judges see those whose projects they review."""
+    every = "SELECT id FROM hackathons"
+    for person in (world.member, world.judge):
+        assert await _ids(app_engine, person, every) == {world.first.hackathon}
+    assert await _ids(app_engine, world.stranger, every) == set()
+    await _open(engine)
+    assert len(await _ids(app_engine, world.stranger, every)) == 2
+
+
+async def test_the_one_who_made_a_team_has_no_special_way_in(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    """After leaving, they could pass the size limit or rename the team of others."""
+    await _open(engine)
+    await _force(engine, "submissions", "DRAFT", world.first.submission)
+    await change(engine, "UPDATE teams SET created_by = :p", p=world.stranger)
+    team, hackathon = world.first.team, world.first.hackathon
+    for sql in (
+        "INSERT INTO team_members (team_id, hackathon_id, user_id) "
+        f"VALUES ('{team}', '{hackathon}', '{world.stranger}')",
+        f"UPDATE teams SET name = 'Ours' WHERE id = '{team}'",
+    ):
+        assert await _changed(app_engine, world.stranger, sql) == 0
+
+
+async def test_the_database_knows_when_a_team_may_submit(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    """Not before the start, not with too few people, and at the real time."""
+    await _open(engine)
+    await _force(engine, "submissions", "DRAFT", world.first.submission)
+    submit = (
+        "UPDATE submissions SET state = 'SUBMITTED', submitted_at = now() - interval '5 days', "
+        f"consent_at = now() - interval '5 days' WHERE id = '{world.first.submission}'"
+    )
+    for wrong, right in (
+        ("starts_at = now() + interval '1 minute'", "starts_at = now() - interval '1 day'"),
+        ("min_team_size = 2, max_team_size = 4", "min_team_size = 1, max_team_size = 4"),
+    ):
+        await change(engine, f"UPDATE hackathons SET {wrong}")
+        assert await _changed(app_engine, world.member, submit) == 0
+        await change(engine, f"UPDATE hackathons SET {right}")
+    assert await _changed(app_engine, world.member, submit) == 1
+    (row,) = await rows(
+        engine,
+        "SELECT submitted_at > now() - interval '1 hour' AS real, "
+        "consent_at > now() - interval '1 hour' AS also FROM submissions WHERE id = :s",
+        s=world.first.submission,
+    )
+    assert (row["real"], row["also"]) == (True, True)
+
+
+async def test_nobody_forms_a_team_late_or_in_their_own_hackathon(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    def form(person: uuid.UUID) -> str:
+        return (
+            "INSERT INTO teams (hackathon_id, name, join_code, created_by) "
+            f"VALUES ('{world.first.hackathon}', 'New', 'new-code', '{person}')"
+        )
+
+    await _open(engine, hours=-1)
+    assert await _changed(app_engine, world.stranger, form(world.stranger)) == 0
+    await _open(engine)
+    assert await _changed(app_engine, world.first.user, form(world.first.user)) == 0
+    assert await _changed(app_engine, world.stranger, form(world.stranger)) == 1
+
+
+async def test_a_new_owner_can_replace_an_approved_rubric(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    """The old version keeps the name of the person who approved it."""
+    await _open(engine)
+    await change(engine, GIVE, u=world.stranger, r="ORGANIZER")
+    await change(
+        engine,
+        "UPDATE hackathons SET owner_id = :p WHERE id = :h",
+        p=world.stranger,
+        h=world.first.hackathon,
+    )
+    sql = f"UPDATE rubrics SET state = 'SUPERSEDED' WHERE id = '{world.first.rubric}'"
+    assert await _changed(app_engine, world.stranger, sql) == 1
+
+
+async def test_rubrics_are_as_visible_as_their_hackathon(
+    app_engine: AsyncEngine, world: World
+) -> None:
+    for table in ("rubrics", "rubric_criteria"):
+        assert await _count(app_engine, world.member, table) > 0
+        assert await _count(app_engine, world.stranger, table) == 0

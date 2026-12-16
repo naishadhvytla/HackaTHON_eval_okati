@@ -14,7 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.domain.states import HACKATHON, JOB, SUBMISSION, JobState, StateMachine
 from tests.support.builders import A82, B85, raw_output, sample_package
-from tests.support.database import DETAILS, Seed, seed_package, seed_ready
+from tests.support.database import (
+    DETAILS,
+    Seed,
+    open_evaluation,
+    seed_package,
+    seed_ready,
+    submit,
+)
 from tests.support.worker import NOW, at, change, config, ready, rows, start
 from worker.runner import process_next
 
@@ -308,3 +315,36 @@ async def test_m10_an_account_goes_with_its_profile_unless_it_has_a_history(
     assert await rows(engine, "SELECT user_id FROM user_roles") == []
     with pytest.raises(DBAPIError, match="violates"):
         await change(engine, "DELETE FROM users WHERE id = :u", u=seed.user)
+
+
+async def test_a_team_stays_the_same_once_its_project_is_submitted(engine: AsyncEngine) -> None:
+    """Their names were removed from the evidence, and the score is theirs (SEC-13)."""
+    seed = await _draft(engine)
+    await change(engine, "INSERT INTO users (id, email) VALUES (:u, 'new@x.test')", u=seed.package)
+    join = "INSERT INTO team_members (team_id, hackathon_id, user_id) VALUES (:t, :h, :u)"
+    leave = "DELETE FROM team_members WHERE user_id = :u"
+    new = {"t": seed.team, "h": seed.hackathon, "u": seed.package}
+    await change(engine, join, **new)
+    await change(engine, leave, u=seed.package)
+    async with engine.begin() as connection:
+        await submit(connection, seed)
+    (member,) = await rows(engine, "SELECT user_id FROM team_members")
+    with pytest.raises(DBAPIError, match="has submitted its project"):
+        await change(engine, join, **new)
+    with pytest.raises(DBAPIError, match="has submitted its project"):
+        await change(engine, leave, u=member["user_id"])
+
+
+@pytest.mark.parametrize(
+    "change_", ["problem_statement = 'x'", "min_team_size = 2", "max_team_size = 9"]
+)
+async def test_the_task_stays_the_same_once_submissions_are_closed(
+    engine: AsyncEngine, change_: str
+) -> None:
+    """Otherwise two teams could be scored on different tasks."""
+    seed = await _draft(engine)
+    async with engine.begin() as connection:
+        await open_evaluation(connection, seed)
+    with pytest.raises(DBAPIError, match="the task of hackathon"):
+        await change(engine, f"UPDATE hackathons SET {change_}")
+    await change(engine, "UPDATE hackathons SET budget_cap = 5, updated_at = now()")

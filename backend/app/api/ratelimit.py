@@ -38,6 +38,8 @@ class Limits:
     ready: Limit = Limit("ready", count=60, seconds=60)
     sign_in: Limit = Limit("sign_in", count=100, seconds=60)
     own_account: Limit = Limit("own_account", count=20, seconds=60)
+    change_team: Limit = Limit("change_team", count=10, seconds=60)  # or codes could be guessed
+    project: Limit = Limit("project", count=120, seconds=60)
     upload: Limit = Limit("upload", count=30, seconds=600)
     start_evaluation: Limit = Limit("start_evaluation", count=10, seconds=60)
 

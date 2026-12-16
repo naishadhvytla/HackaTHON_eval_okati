@@ -185,3 +185,37 @@ Four reviewers read the change on 16 Dec 2026, before it was committed: `silent-
 ### Not checked yet
 
 - Signing in with a real Supabase project.
+
+## Slice 4.10: hackathons, rubrics, teams and submissions
+
+`security-reviewer`, `fastapi-reviewer` and `database-reviewer` read the change on 16 Dec 2026, before it was committed. Nothing was critical or high. Protections were then broken on purpose, one at a time: 46, and one more that came up later. Two needed a stricter test; all 47 are caught. The last full run: 1,664 tests, with complete coverage.
+
+### Fixed
+
+| Found by | Severity | Finding | Fix |
+|---|---|---|---|
+| database | medium | Two requests to start evaluations could block each other, and up to 20 starts of one were lost. | They take turns. A test starts three at once while the log is busy. |
+| database | medium | Starting 1,000 projects took 36 s in one request. | 200 in a request, in about 4 s, and the answer says how many remain. |
+| security | medium | Making and leaving a team again and again could fill the audit log. | Ten changes a minute. |
+| security | medium | Many uploads at once could use up the memory. | Eight at a time; an upload may take 5 minutes at most. |
+| FastAPI | medium | Error messages for wrong fields were written for programmers. | Plain sentences. |
+| FastAPI | medium | A mistyped field name was ignored, and the real field was emptied. | Unknown fields are refused. |
+| FastAPI | medium | Starting without any submitted project locked the rubric for good. | Refused. |
+| FastAPI | medium | If the clean-up after a failed upload failed as well, the student saw the wrong reason. | The real reason is shown, and the log names the file. |
+| FastAPI | medium | Waiting too long for a lock, and dates such as the year 9999, gave an internal error. | 503 "try again", and dates from 2000 to 2100. |
+| security, database | low | The task could change after a team had submitted. | Refused, also by the database. The log has the hash of each text. |
+| security | low | Rubrics of a hidden hackathon could be read by anyone who knew its ID. | As visible as the hackathon. |
+| security | low | A demo link could pretend to lead elsewhere, such as `https://github.com@evil.example`. | Refused. |
+| database | low | With SQL of their own, a team could submit before the start, with too few people or with another time. The one who made a team could come back in past the size limit. | The database checks all of it. |
+| own check | medium | Leaving a team twice at the same moment gave an internal error. | The second one is refused. |
+
+### Accepted, with reasons
+
+- **Opening a file's link is not logged.** Everyone who gets one may read the file anyway, and each entry would make other work wait.
+- **Deleting a file waits for the storage** while the team's project is locked. Otherwise the student could be told that a file is gone while it is still there.
+- **A file can be left behind** if the server stops between storing and recording it (DEC-103). Phase 8 looks for such files.
+- **Amounts are sent as text**, such as `"12.5"`, so that the browser cannot round them.
+
+### Seen once
+
+- During one test run, two connections to the database failed with a Windows error ("the semaphore timeout period has expired"). It did not happen again, and looks like the link between Windows and Docker.

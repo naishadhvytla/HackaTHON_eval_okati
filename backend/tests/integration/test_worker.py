@@ -276,7 +276,8 @@ async def _start_but_commit_after_an_error(engine: AsyncEngine, seed: Seed) -> N
     """A caller that turns the error into a reply and still commits its transaction."""
     async with engine.begin() as connection:
         with pytest.raises(
-            ValueError, match=r"cannot move|approved rubric|not in its evaluation stage|spot check"
+            ValueError,
+            match=r"not been submitted|Approve a rubric|not in its evaluation stage|spot check",
         ):
             await start_evaluation(
                 connection,

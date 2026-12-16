@@ -206,9 +206,9 @@ teams = Table(
     Column("join_code", Text, nullable=False, unique=True),
     _fk("created_by", "users.id"),
     _ts("created_at"),
-    UniqueConstraint("hackathon_id", "name"),
     UniqueConstraint("id", "hackathon_id"),
 )
+Index("uq_teams_name_lower", teams.c.hackathon_id, func.lower(teams.c.name), unique=True)
 team_members = Table(
     "team_members",
     m,

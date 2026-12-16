@@ -14,11 +14,16 @@ from starlette.types import Message
 
 from app.api.errors import ApiError, ErrorCode
 from app.api.shield import InterruptedAnswerError
+from app.auth.accounts import Account
+from app.auth.signed_in import signed_in
+from app.domain.roles import Role
 from app.domain.states import IllegalTransitionError
 from app.intake.storage import StorageError
 from app.intake.validate import RejectedFileError, Rejection
 from tests.support.api import application, client
+from tests.support.auth import bearer
 
+SOMEONE = Account(uuid.uuid4(), "asha@x.test", "Asha", None, (Role.STUDENT, Role.ORGANIZER))
 SECRET = "student text and a password"  # noqa: S105 - looked for in answers and logs
 
 
@@ -31,8 +36,16 @@ class Body(BaseModel):
     inner: Inner
 
 
-class RefusedError(Exception):
+class TakenError(Exception):
     sqlstate = "23505"
+
+
+class BusyError(Exception):
+    sqlstate = "55P03"  # it waited too long for a lock
+
+
+class BrokenError(Exception):
+    sqlstate = "42703"
 
 
 class AwayError(Exception):
@@ -49,7 +62,9 @@ RAISED: dict[str, Exception] = {
     "teapot": HTTPException(418, SECRET),
     "storage": StorageError(SECRET),
     "database-away": DBAPIError(SECRET, {}, AwayError(SECRET)),
-    "database-refused": DBAPIError(SECRET, {}, RefusedError(SECRET)),
+    "database-broken": DBAPIError(SECRET, {}, BrokenError(SECRET)),
+    "database-busy": DBAPIError(SECRET, {}, BusyError(SECRET)),
+    "database-taken": DBAPIError(SECRET, {}, TakenError(SECRET)),
     "defect": ZeroDivisionError(SECRET),
 }
 
@@ -118,7 +133,9 @@ async def test_a_large_request_to_an_unknown_address_has_the_same_form(app: Fast
         ("teapot", 418, "BAD_REQUEST"),
         ("storage", 503, "UNAVAILABLE"),
         ("database-away", 503, "UNAVAILABLE"),
-        ("database-refused", 500, "INTERNAL"),
+        ("database-broken", 500, "INTERNAL"),
+        ("database-taken", 409, "CONFLICT"),
+        ("database-busy", 503, "UNAVAILABLE"),
         ("defect", 500, "INTERNAL"),
     ],
 )
@@ -321,3 +338,35 @@ def test_the_types_say_what_needs_signing_in_and_what_registering_answers(app: F
     assert schema["paths"]["/account"]["get"]["security"] == [{"HTTPBearer": []}]
     assert {"200", "201"} <= set(schema["paths"]["/account"]["post"]["responses"])
     assert "security" not in schema["paths"]["/health"]["get"]
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "message"),
+    [
+        ("/hackathons", {"title": "\u200b"}, "Please enter some text."),
+        ("/teams/join", {"code": ""}, "Please enter some text."),
+        ("/teams/join", {}, "This is needed."),
+        ("/teams/join", {"code": "A" * 99}, "At most 40 characters are possible."),
+        ("/teams/join", {"code": "A", "cod": "B"}, "This is not a known field."),
+        (f"/submissions/{uuid.uuid4()}/submit", {"consent": False}, "Please agree to this first."),
+    ],
+)
+async def test_people_understand_what_is_wrong_with_a_field(
+    path: str, body: dict[str, object], message: str
+) -> None:
+    app = application()
+    app.dependency_overrides[signed_in] = lambda: SOMEONE
+    async with client(app) as session:
+        response = await session.post(path, json=body, headers=bearer(SOMEONE.id, SOMEONE.email))
+    assert response.status_code == 422
+    assert message in [problem["message"] for problem in response.json()["error"]["fields"]]
+
+
+def test_the_types_for_the_page_have_readable_names() -> None:
+    schema = application().openapi()
+    names = schema["components"]["schemas"].keys()
+    assert [name for name in names if not name.replace("-", "").isalnum()] == []
+    joined = schema["paths"]["/teams/join"]["post"]["responses"]["200"]
+    assert joined["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/TeamView"
+    }

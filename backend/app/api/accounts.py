@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.api.errors import ApiError, ErrorCode
+from app.api.fields import tidy
 from app.api.ratelimit import LIMITS, limited_by_address
 from app.api.services import UseServices
 from app.auth import accounts
@@ -18,7 +19,6 @@ from app.auth.signed_in import Administrator, SignedIn, TokenHolder, limited_by_
 from app.db.jobs import database_time
 from app.db.person import as_person
 from app.domain.roles import Role
-from app.guard.cleaning import clean
 
 _MIN_LETTERS: Final = 2
 
@@ -30,13 +30,9 @@ signing_in = [
 ]
 
 
-def _tidy(value: str) -> str:
-    return " ".join(clean(value).text.split())
-
-
 def _name(value: str) -> str:
     """The evaluators must never see it, so it has to be a name that can be found in a text."""
-    name = _tidy(value)
+    name = tidy(value)
     # In Indian scripts a vowel is often a mark on the letter before it, and counts as well.
     letters = [ch for ch in name if unicodedata.category(ch)[0] in "LM"]
     if len(letters) < _MIN_LETTERS or "@" in name:
@@ -46,7 +42,7 @@ def _name(value: str) -> str:
 
 
 def _college(value: str | None) -> str | None:
-    return _tidy(value or "") or None
+    return tidy(value or "") or None
 
 
 class ProfileUpdate(BaseModel):

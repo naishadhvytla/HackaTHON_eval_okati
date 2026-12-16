@@ -18,7 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.audit.store import append_audit
 from app.db.jobs import create_job, find_job
 from app.db.models import hackathons, rubrics, submissions
-from app.domain.states import SUBMISSION, HackathonState, RubricState, SubmissionState
+from app.domain.refusals import NoAccessError, RefusedError
+from app.domain.states import HackathonState, RubricState, SubmissionState
 from app.evaluation.idempotency import job_key
 from app.evaluation.prompts import PROMPT_VERSION
 
@@ -32,11 +33,11 @@ async def _check_hackathon(connection: AsyncConnection, hackathon_id: uuid.UUID)
     )
     hackathon = found.one()
     if hackathon.state != HackathonState.EVALUATION:
-        msg = "the hackathon is not in its evaluation stage"
-        raise ValueError(msg)
+        msg = "The hackathon is not in its evaluation stage."
+        raise RefusedError(msg)
     if hackathon.spot_check_drawn_at is not None:
-        msg = "the spot check has been drawn, so no evaluation can be added"
-        raise ValueError(msg)
+        msg = "The spot check has been drawn, so no evaluation can be added."
+        raise RefusedError(msg)
 
 
 async def start_evaluation(
@@ -55,13 +56,14 @@ async def start_evaluation(
     )
     submission = found.one_or_none()
     if submission is None:
-        msg = "there is no such submission"
-        raise LookupError(msg)
+        raise NoAccessError
     existing = await find_job(connection, submission_id)
     if existing is not None:
         return existing, False
 
-    SUBMISSION.require(SubmissionState(submission.state), SubmissionState.UNDER_EVALUATION)
+    if submission.state != SubmissionState.SUBMITTED:
+        msg = "This project has not been submitted."
+        raise RefusedError(msg)
     await _check_hackathon(connection, submission.hackathon_id)
     approved = await connection.execute(
         select(rubrics.c.id, rubrics.c.version)
@@ -71,8 +73,8 @@ async def start_evaluation(
     )
     rubric = approved.one_or_none()
     if rubric is None:
-        msg = "the hackathon has no approved rubric"
-        raise ValueError(msg)
+        msg = "Approve a rubric first."
+        raise RefusedError(msg)
     job_id, _ = await create_job(
         connection,
         submission_id=submission_id,

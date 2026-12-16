@@ -279,6 +279,52 @@ END
 $$;
 """
 
+# Every team is scored on the same task, so it is fixed once a team has submitted. The budget and
+# the deadline can still change.
+GUARD_HACKATHON = """
+CREATE FUNCTION guard_hackathon() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+BEGIN
+    IF OLD.state NOT IN ('DRAFT', 'PUBLISHED')
+        AND (NEW.problem_statement, NEW.min_team_size, NEW.max_team_size, NEW.owner_id)
+            IS DISTINCT FROM
+            (OLD.problem_statement, OLD.min_team_size, OLD.max_team_size, OLD.owner_id)
+        OR NEW.problem_statement <> OLD.problem_statement AND EXISTS (
+            SELECT FROM public.submissions WHERE hackathon_id = OLD.id AND state <> 'DRAFT')
+    THEN
+        RAISE EXCEPTION 'the task of hackathon % is fixed', OLD.id
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END
+$$;
+"""
+
+# The members' names were removed from the evidence, and the score is theirs. A person adds only
+# the first member, when making the team; joining checks the code and the size without a person.
+# FOR SHARE waits for a project that is being submitted. SECURITY DEFINER, so that the project is
+# always found.
+GUARD_TEAM_MEMBERS = """
+CREATE FUNCTION guard_team_members() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+    team uuid := COALESCE(NEW.team_id, OLD.team_id);
+    project_state text;
+BEGIN
+    SELECT state INTO project_state FROM public.submissions WHERE team_id = team FOR SHARE;
+    IF project_state <> 'DRAFT' THEN
+        RAISE EXCEPTION 'team % has submitted its project', team
+            USING ERRCODE = 'restrict_violation';
+    ELSIF TG_OP = 'INSERT' AND public.current_person() IS NOT NULL
+        AND EXISTS (SELECT FROM public.team_members WHERE team_id = team)
+    THEN
+        RAISE EXCEPTION 'this person may not join team % without its code', team
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN COALESCE(NEW, OLD);
+END
+$$;
+"""
+
 # Comparing whole rows means a column added later is protected without editing this function. The
 # row is already locked here, so no criterion can change between the sum and the approval.
 GUARD_RUBRIC = """
@@ -286,6 +332,15 @@ CREATE FUNCTION guard_rubric() RETURNS trigger LANGUAGE plpgsql SET search_path 
 DECLARE
     total numeric;
 BEGIN
+    IF TG_OP = 'UPDATE' AND public.current_person() IS NOT NULL AND NOT (
+        EXISTS (SELECT FROM public.hackathons
+            WHERE id = OLD.hackathon_id AND owner_id = public.current_person())
+        AND (NEW.approved_by IS NOT DISTINCT FROM OLD.approved_by
+            OR NEW.approved_by = public.current_person()))
+    THEN
+        RAISE EXCEPTION 'this person may not change or approve rubric %', OLD.id
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     IF TG_OP = 'DELETE' THEN
         IF OLD.state = 'DRAFT' THEN
             RETURN OLD;
@@ -473,6 +528,12 @@ RULES = {
         "reviewed_submissions",
         "SELECT public.managed_submissions() UNION SELECT public.my_reviews()",
     ),
+    # Those one takes part in or reviews. The open ones are for everyone.
+    "my_events": _lists(
+        "my_events",
+        "SELECT hackathon_id FROM public.team_members WHERE user_id = public.current_person() "
+        "UNION SELECT hackathon_id FROM public.submissions WHERE id IN (SELECT public.my_reviews())",
+    ),
     "visible_results": _lists(
         "visible_results",
         "SELECT public.reviewed_submissions() UNION SELECT id FROM public.submissions "
@@ -492,10 +553,6 @@ RULES = {
         "SELECT id FROM public.criterion_scores "
         "WHERE evaluation_id IN (SELECT public.visible_evaluations())",
     ),
-    "visible_rubrics": _lists(
-        "visible_rubrics",
-        "SELECT id FROM public.rubrics WHERE state <> 'DRAFT' UNION SELECT public.managed_rubrics()",
-    ),
     # Oneself, the own team, and for an organizer the own teams and all judges.
     "visible_people": _lists(
         "visible_people",
@@ -514,10 +571,13 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
 $$;
 """
 
-# Who may take which step. The state machine alone would let a team release its own result.
+# Who may take which step. The state machine alone would let a team release its own result. A draft
+# can change only while its hackathon is open (FR-02(b)), and the time of submitting is the real one.
+# FOR SHARE waits for an organizer who is closing it; a student may not lock that row, which is why
+# this is SECURITY DEFINER.
 GUARD_SUBMISSION_BY_PERSON = """
 CREATE FUNCTION guard_submission_by_person() RETURNS trigger
-LANGUAGE plpgsql SET search_path = '' AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
     is_allowed boolean := false;
 BEGIN
@@ -525,7 +585,16 @@ BEGIN
         RETURN COALESCE(NEW, OLD);
     END IF;
     IF OLD.state = 'DRAFT' THEN
-        is_allowed := OLD.team_id IN (SELECT public.my_teams());  -- a draft can only be submitted
+        SELECT state = 'PUBLISHED' AND submission_deadline >= clock_timestamp() INTO is_allowed
+            FROM public.hackathons WHERE id = OLD.hackathon_id FOR SHARE;
+        is_allowed := is_allowed AND OLD.team_id IN (SELECT public.my_teams());
+        IF is_allowed AND TG_OP = 'UPDATE' AND NEW.state = 'SUBMITTED' THEN
+            SELECT starts_at <= clock_timestamp() AND min_team_size <= (
+                SELECT count(*) FROM public.team_members WHERE team_id = OLD.team_id)
+                INTO is_allowed FROM public.hackathons WHERE id = OLD.hackathon_id;
+            NEW.submitted_at := clock_timestamp();
+            NEW.consent_at := NEW.submitted_at;
+        END IF;
     ELSIF TG_OP = 'UPDATE' AND (
         (OLD.state = 'SUBMITTED' AND NEW.state = 'UNDER_EVALUATION')
         OR (OLD.state <> 'RELEASED' AND NEW.state = 'RELEASED'))
@@ -571,6 +640,7 @@ $$;
 """
 
 ME = "public.current_person()"
+SEEN_HACKATHON = "hackathon_id IN (SELECT id FROM public.hackathons)"  # by the rules of that table
 
 
 def _in(column: str, *lists: str) -> str:
@@ -590,13 +660,14 @@ PERSONAL: dict[str, tuple[str, ...]] = {
         "false",
     ),
     "hackathons": (
-        f"state <> 'DRAFT' OR owner_id = {ME}",
+        f"state = 'PUBLISHED' OR owner_id = {ME} OR {_in('id', 'my_events')}",
         f"owner_id = {ME} AND public.holds('ORGANIZER')",
     ),
     "teams": (
         f"created_by = {ME} OR {_in('id', 'my_teams')} OR {_in('hackathon_id', 'my_hackathons')}",
         f"created_by = {ME} AND EXISTS (SELECT FROM public.hackathons h "
-        "WHERE h.id = hackathon_id AND h.state = 'PUBLISHED')",
+        "WHERE h.id = hackathon_id AND h.state = 'PUBLISHED' "
+        f"AND h.submission_deadline >= now() AND h.owner_id <> {ME})",
         f"created_by = {ME} OR {_in('hackathon_id', 'my_hackathons')}",
     ),
     # Others join with the code of the team, which needs a step of its own (slice 4.10).
@@ -607,10 +678,13 @@ PERSONAL: dict[str, tuple[str, ...]] = {
         f"user_id = {ME} OR {_in('hackathon_id', 'my_hackathons')}",
     ),
     "rubrics": (
-        f"state <> 'DRAFT' OR {_in('hackathon_id', 'my_hackathons')}",
+        f"{_in('hackathon_id', 'my_hackathons')} OR state <> 'DRAFT' AND {SEEN_HACKATHON}",
         _in("hackathon_id", "my_hackathons"),
     ),
-    "rubric_criteria": (_in("rubric_id", "visible_rubrics"), _in("rubric_id", "managed_rubrics")),
+    "rubric_criteria": (
+        "rubric_id IN (SELECT id FROM public.rubrics)",
+        _in("rubric_id", "managed_rubrics"),
+    ),
     "submissions": (
         f"{_in('team_id', 'my_teams')} OR {_in('hackathon_id', 'my_hackathons')} "
         f"OR {_in('id', 'my_reviews')}",
@@ -655,6 +729,8 @@ FUNCTIONS = {
     "forbid_change": FORBID_CHANGE,
     "guard_state": GUARD_STATE,
     "submission_text_is_due": TEXT_IS_DUE,
+    "guard_hackathon": GUARD_HACKATHON,
+    "guard_team_members": GUARD_TEAM_MEMBERS,
     "guard_rubric": GUARD_RUBRIC,
     "guard_rubric_criteria": GUARD_RUBRIC_CRITERIA,
     "guard_submission": GUARD_SUBMISSION,
@@ -731,6 +807,8 @@ def _create_triggers() -> None:
         "evaluation_jobs",
         "guard_job_by_person",
     )
+    _trigger("hackathons_task", "BEFORE UPDATE", "hackathons", "guard_hackathon")
+    _trigger("team_members_fixed", "BEFORE INSERT OR DELETE", "team_members", "guard_team_members")
     _trigger("audit_logs_continue_chain", "BEFORE INSERT", "audit_logs", "guard_audit_chain")
 
 
@@ -756,8 +834,9 @@ def _set_access() -> None:
     for table in (*APPEND_ONLY, *MUTABLE):
         rights = "SELECT, INSERT"
         if table in MUTABLE:
-            # Moving a membership would be a way into any team without its code.
-            rights += ", DELETE" if table == "team_members" else ", UPDATE, DELETE"
+            # Moving a membership would be a way into any team without its code. Nothing else
+            # about a team ever changes either.
+            rights += ", DELETE" if table in {"teams", "team_members"} else ", UPDATE, DELETE"
         op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
         op.execute(f"GRANT {rights} ON {table} TO dual_lens_app")
         _personal_policies(table)
@@ -1083,11 +1162,16 @@ def upgrade() -> None:
             ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_teams")),
-        sa.UniqueConstraint("hackathon_id", "name", name=op.f("uq_teams_hackathon_id_name")),
         sa.UniqueConstraint("id", "hackathon_id", name=op.f("uq_teams_id_hackathon_id")),
         sa.UniqueConstraint("join_code", name=op.f("uq_teams_join_code")),
     )
     op.create_index(op.f("ix_teams_created_by"), "teams", ["created_by"], unique=False)
+    op.create_index(
+        "uq_teams_name_lower",
+        "teams",
+        ["hackathon_id", sa.literal_column("lower(name)")],
+        unique=True,
+    )
     op.create_table(
         "rubric_criteria",
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
@@ -1770,6 +1854,7 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_submissions_hackathon_id_state"), table_name="submissions")
     op.drop_table("submissions")
     op.drop_table("rubric_criteria")
+    op.drop_index("uq_teams_name_lower", table_name="teams")
     op.drop_index(op.f("ix_teams_created_by"), table_name="teams")
     op.drop_table("teams")
     op.drop_index(

@@ -152,3 +152,8 @@ def with_related_part(original: bytes, owner: str, relation: str, part: str, con
     entry = f'<Relationship Id="rId99{len(part)}" Type="{relation}" Target="{part}"/>'
     changed = read_part(original, listing).replace("</Relationships>", f"{entry}</Relationships>")
     return with_parts(original, {listing: changed, f"{folder}/{part}": content})
+
+
+def markdown_upload(name: str, text: str = "# Notes") -> dict[str, tuple[str, bytes]]:
+    """One file as a web form sends it."""
+    return {"file": (name, text.encode())}

@@ -39,8 +39,14 @@ async def _serve(settings: Settings, engine: AsyncEngine, storage: FileStorage) 
         refused = await check_login(settings, engine, logger)
         if refused:
             return refused
+        services = Services(
+            engine=engine,
+            storage=storage,
+            tokens=tokens,
+            link_seconds=settings.signed_url_ttl_seconds,
+        )
         config = uvicorn.Config(
-            create_app(settings, Services(engine=engine, storage=storage, tokens=tokens)),
+            create_app(settings, services),
             host=settings.api_host,
             port=settings.port,
             log_config=None,

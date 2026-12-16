@@ -9,20 +9,25 @@ Besides the status codes the SRS lists, 413, 429 and 503 say "too large", "too m
 "not available at the moment".
 """
 
+import logging
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
-from typing import Final
+from typing import Any, Final
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException
 from starlette.middleware.body_limit import MAX_BODY_SIZE_SCOPE_KEY
 
+from app.domain.refusals import NoAccessError, RefusedError
 from app.domain.states import IllegalTransitionError
 from app.intake.storage import StorageError
 from app.intake.validate import RejectedFileError, Rejection
+
+logger = logging.getLogger("dual_lens.api")
 
 
 class ErrorCode(StrEnum):
@@ -67,6 +72,26 @@ _MESSAGES: Final = {
     ErrorCode.TOO_MANY_REQUESTS: "Too many requests. Please wait a moment.",
     ErrorCode.INTERNAL: "Something went wrong on our side.",
     ErrorCode.UNAVAILABLE: "This is not available at the moment. Please try again soon.",
+}
+
+
+# Postgres error codes of our own triggers, of the personal rules, of unique keys and of deadlocks.
+_SQL_CODES: Final = {
+    "23001": ErrorCode.CONFLICT,
+    "42501": ErrorCode.CONFLICT,
+    "23505": ErrorCode.CONFLICT,
+    "40P01": ErrorCode.UNAVAILABLE,
+    "55P03": ErrorCode.UNAVAILABLE,  # waited too long for a lock
+    "57014": ErrorCode.UNAVAILABLE,  # took too long
+}
+
+
+_FIELD_MESSAGES: Final = {
+    "missing": "This is needed.",
+    "extra_forbidden": "This is not a known field.",
+    "string_too_short": "Please enter some text.",
+    "literal_error": "Please agree to this first.",  # the only fixed value we ask for is consent
+    "timezone_aware": "The time needs a timezone.",
 }
 
 
@@ -141,13 +166,24 @@ async def _own(request: Request, exc: ApiError) -> JSONResponse:
     return error_response(_number(request), exc.code, exc.message, headers=exc.headers)
 
 
+def _field_message(error: Mapping[str, Any]) -> str:
+    """In words for the person who typed it, instead of those for a programmer."""
+    kind: str = error["type"]
+    if kind == "value_error":
+        return str(error["ctx"]["error"])  # written by us
+    if kind == "string_too_long":
+        return f"At most {error['ctx']['max_length']} characters are possible."
+    message: str = _FIELD_MESSAGES.get(kind, error["msg"])
+    return message
+
+
 async def _invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
     """Name each field and its problem. The value that was sent is left out."""
     fields = [
         FieldProblem(
             # The first part says "body" or "query". A text that is no JSON has no field.
             field="" if error["type"] == "json_invalid" else ".".join(map(str, error["loc"][1:])),
-            message=error["msg"],
+            message=_field_message(error),
         )
         for error in exc.errors()
     ]
@@ -162,6 +198,27 @@ async def _http(request: Request, exc: HTTPException) -> JSONResponse:
 
 async def _wrong_state(request: Request, _: IllegalTransitionError) -> JSONResponse:
     return error_response(_number(request), ErrorCode.CONFLICT)
+
+
+async def _refused(request: Request, exc: RefusedError) -> JSONResponse:
+    fields = [FieldProblem(field=name, message="Please fill this in.") for name in exc.fields]
+    return error_response(_number(request), ErrorCode.CONFLICT, str(exc), fields=fields)
+
+
+async def _no_access(request: Request, _: NoAccessError) -> JSONResponse:
+    message = _MESSAGES[ErrorCode.NOT_FOUND]  # it does not say which of the two it is
+    return error_response(_number(request), ErrorCode.FORBIDDEN, message)
+
+
+async def _database(request: Request, exc: DBAPIError) -> JSONResponse:
+    """The database refused what the code had allowed, because something changed in between."""
+    state = getattr(exc.orig, "sqlstate", None) or ""
+    code = _SQL_CODES.get(state)
+    if code is None:
+        raise exc
+    # Rare. If it happens often, a check is missing in the code.
+    logger.warning("%s: the database refused this with %s", _number(request), state)
+    return error_response(_number(request), code)
 
 
 async def _rejected_file(request: Request, exc: RejectedFileError) -> JSONResponse:
@@ -180,5 +237,8 @@ def handle_errors(app: FastAPI) -> None:
     app.exception_handler(RequestValidationError)(_invalid)
     app.exception_handler(HTTPException)(_http)
     app.exception_handler(IllegalTransitionError)(_wrong_state)
+    app.exception_handler(RefusedError)(_refused)
+    app.exception_handler(NoAccessError)(_no_access)
+    app.exception_handler(DBAPIError)(_database)
     app.exception_handler(RejectedFileError)(_rejected_file)
     app.exception_handler(StorageError)(_no_storage)
