@@ -12,7 +12,7 @@ interface GaugeProps {
 }
 
 const WIDTH = 1000;
-const MARGIN = 24;
+const MARGIN = 64; // room for the numbers at both ends
 
 function position(value: string, max: string): number {
   // Only for drawing. Nothing is decided with this number.
@@ -52,6 +52,14 @@ export function Gauge(props: GaugeProps) {
           return <line key={index} x1={x} x2={x} y1={75 - half} y2={75 + half} />;
         })}
         <line x1={MARGIN} x2={WIDTH - MARGIN} y1="75" y2="75" />
+      </g>
+      <g className="fill-quiet text-[18px]">
+        <text x={MARGIN - 14} y="81" textAnchor="end">
+          0
+        </text>
+        <text x={WIDTH - MARGIN + 14} y="81">
+          {max}
+        </text>
       </g>
       {xa !== null && xb !== null && (
         <rect

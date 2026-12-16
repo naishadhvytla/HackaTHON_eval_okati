@@ -26,10 +26,13 @@ interface ProjectFilesProps {
   project: Schema["SubmissionView"];
   /** While the project is a draft of the own team. */
   canChange?: boolean;
+  /** Whether files are on their way. A project must not be submitted without them. */
+  onUploading?: (isUploading: boolean) => void;
   children?: ReactNode;
 }
 
-export function ProjectFiles({ project, canChange = false, children }: ProjectFilesProps) {
+export function ProjectFiles(props: ProjectFilesProps) {
+  const { project, canChange = false, onUploading, children } = props;
   const queries = useQueryClient();
   const picker = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState<string | null>(null);
@@ -37,6 +40,7 @@ export function ProjectFiles({ project, canChange = false, children }: ProjectFi
   const refresh = () => queries.invalidateQueries({ queryKey: projectQuery(project.id).queryKey });
 
   async function upload(chosen: FileList | null) {
+    onUploading?.(true);
     for (const file of Array.from(chosen ?? [])) {
       setUploading(file.name);
       const isDone = await run(async () => {
@@ -54,6 +58,7 @@ export function ProjectFiles({ project, canChange = false, children }: ProjectFi
       if (!isDone) break;
     }
     setUploading(null);
+    onUploading?.(false);
     if (picker.current !== null) picker.current.value = "";
   }
 
@@ -123,7 +128,7 @@ export function ProjectFiles({ project, canChange = false, children }: ProjectFi
           />
           <label
             htmlFor="file-picker"
-            className="inline-flex min-h-11 cursor-pointer items-center rounded-md bg-field px-5 py-2 font-semibold peer-focus-visible:outline-3 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-reading-a peer-disabled:cursor-not-allowed peer-disabled:opacity-55 hover:bg-field-strong"
+            className="inline-flex min-h-11 cursor-pointer items-center rounded-md border-2 border-line bg-white px-5 py-2 font-semibold peer-focus-visible:outline-3 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-reading-a peer-disabled:cursor-not-allowed peer-disabled:opacity-55 hover:bg-field"
           >
             {uploading === null ? "Upload files" : `Uploading ${uploading}…`}
           </label>

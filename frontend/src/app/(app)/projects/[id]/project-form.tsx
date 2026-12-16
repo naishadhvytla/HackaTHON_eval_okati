@@ -35,6 +35,7 @@ export function ProjectForm({ project }: { project: Project }) {
   const [version, setVersion] = useState(project.updated_at);
   const [isSaved, setIsSaved] = useState(false);
   const [hasAgreed, setHasAgreed] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
   const { isWorking, error, run } = useWork();
   const problem = error === null ? null : problemFrom(error);
   const path = { submission_id: project.id };
@@ -108,7 +109,7 @@ export function ProjectForm({ project }: { project: Project }) {
           {...field("demo_url")}
         />
       </section>
-      <ProjectFiles project={project} canChange>
+      <ProjectFiles project={project} canChange onUploading={setIsUploading}>
         <p className="text-sm text-quiet">
           Up to 5 files with at most 10 MB each: PDF, Word (.docx), PowerPoint (.pptx) or Markdown
           (.md). Text inside pictures cannot be read.
@@ -144,7 +145,7 @@ export function ProjectForm({ project }: { project: Project }) {
           action="Submit the project"
           busy="Submitting…"
           title="Submit the project?"
-          disabled={!hasAgreed || isWorking}
+          disabled={!hasAgreed || isWorking || isUploading}
           onConfirm={submit}
         >
           <p>Afterwards nobody can change it any more, also not before the deadline.</p>

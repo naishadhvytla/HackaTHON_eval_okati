@@ -45,7 +45,8 @@ export function Confirm(props: ConfirmProps) {
 
   return (
     <>
-      <Button look={look} disabled={disabled} onClick={open}>
+      {/* Only the second press destroys something, so only that button is red. */}
+      <Button look={look === "danger" ? "plain" : look} disabled={disabled} onClick={open}>
         {action}
       </Button>
       <Dialog title={title} isOpen={isOpen} onClose={() => setIsOpen(false)}>

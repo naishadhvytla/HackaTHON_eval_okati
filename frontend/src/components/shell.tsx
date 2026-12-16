@@ -53,7 +53,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </Link>
           {account !== undefined && (
             <>
-              <nav aria-label="Sections" className="flex flex-1 flex-wrap gap-1">
+              <nav aria-label="Sections" className="order-last flex w-full flex-wrap gap-1 max-md:-mx-3 md:order-none md:w-auto md:flex-1">
                 {SECTIONS.filter((section) => account.roles.includes(section.role)).map(
                   ({ href, label }) => (
                     <Link
@@ -67,7 +67,7 @@ export function Shell({ children }: { children: ReactNode }) {
                   ),
                 )}
               </nav>
-              <div className="flex flex-wrap items-center gap-1">
+              <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1">
                 <Link
                   href="/account"
                   aria-current={isHere("/account") ? "page" : undefined}

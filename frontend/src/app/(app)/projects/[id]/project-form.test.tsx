@@ -11,14 +11,6 @@ import { ProjectForm } from "./project-form";
 const { post, put } = vi.hoisted(() => ({ post: vi.fn(), put: vi.fn() }));
 vi.mock("@/api/client", () => ({ api: { POST: post, PUT: put } }));
 
-// jsdom knows the dialog element, but not how to open it.
-HTMLDialogElement.prototype.showModal = function open() {
-  this.open = true;
-};
-HTMLDialogElement.prototype.close = function close() {
-  this.open = false;
-};
-
 const PROJECT: Schema["SubmissionView"] = {
   id: "p-1",
   hackathon_id: "h-1",
@@ -116,5 +108,19 @@ describe("the project form", () => {
     expect(post).toHaveBeenCalledTimes(2);
     const sent = post.mock.calls[0]?.[1].bodySerializer() as FormData;
     expect((sent.get("file") as File).name).toBe("a.md");
+  });
+
+  test("cannot be submitted while a file is on its way, or it would be missing", async () => {
+    const user = userEvent.setup();
+    const { promise, resolve: arrive } = Promise.withResolvers<unknown>();
+    post.mockReturnValue(promise);
+    renderPage(<ProjectForm project={PROJECT} />);
+    await user.click(screen.getByLabelText("Everyone in our team agrees to this."));
+    const submit = screen.getByRole("button", { name: "Submit the project" });
+    expect(submit).toHaveProperty("disabled", false);
+    await user.upload(screen.getByLabelText("Upload files"), new File(["# Us"], "report.md"));
+    expect(submit).toHaveProperty("disabled", true);
+    arrive(answer({ id: "f-1" }, 201));
+    await waitFor(() => expect(submit).toHaveProperty("disabled", false));
   });
 });
