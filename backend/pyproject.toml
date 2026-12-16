@@ -68,6 +68,7 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+"e2e/*" = ["T201", "S101"]  # it talks to the person who started it
 "tests/**" = [
     "S101",     # assert is how pytest checks
     "PLR2004",  # literal scores and thresholds are the point of the tests
@@ -95,7 +96,7 @@ quote-style = "double"
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["app", "worker", "tests", "scripts"]
+files = ["app", "worker", "tests", "scripts", "e2e"]
 mypy_path = "."
 explicit_package_bases = true
 warn_unreachable = true

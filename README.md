@@ -38,6 +38,26 @@ Dual Lens scores each hackathon submission with **two independent LLM evaluators
 
 Tests and demo mode use recorded evaluator outputs, so they need no API key.
 
+## Look around without any account
+
+This starts the whole system on your computer, with scripted evaluators instead of the AI services and a stand-in for Supabase. It needs Docker Desktop and `POSTGRES_PASSWORD` in `.env`. Everything starts empty each time.
+
+```powershell
+docker compose up -d db
+```
+
+```powershell
+cd backend; uv run python -m e2e.stack
+```
+
+In a second terminal:
+
+```powershell
+cd frontend; npm run demo
+```
+
+Then open http://localhost:3000 and sign in with one of the accounts that the first terminal shows. The title of a project chooses what happens to it: `D=5.00`, `D=5.01`, `timeout`, `invalid` or `injection`.
+
 ## Database and worker
 
 1. **Start Postgres.** Set `POSTGRES_PASSWORD` in `.env` first.
@@ -103,6 +123,7 @@ Tests and demo mode use recorded evaluator outputs, so they need no API key.
 ```
 backend/    FastAPI app, verification engine, evaluators, worker, tests, scripts
 frontend/   Next.js app (student, organizer, judge, admin)
+             npm run api:types after a change of the API (see scripts/export_openapi.py)
 demo/       synthetic demo pack (Phase 6)
 gold/       gold-set templates only; real graded data is never committed
 docs/       plan, traceability, decisions, ADRs, source documents

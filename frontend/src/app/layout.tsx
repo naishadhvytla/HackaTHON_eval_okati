@@ -1,29 +1,27 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Atkinson_Hyperlegible_Next } from "next/font/google";
+
+import { Providers } from "@/components/providers";
+
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
+// Made for readers with low vision: digits and letters that are easily confused look different.
+const atkinson = Atkinson_Hyperlegible_Next({ variable: "--font-atkinson", subsets: ["latin"] });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
+// The content security policy has a new number for every request, so no page can be made beforehand.
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Dual Lens",
-  description: "Dual AI evaluation with deterministic verification and human review",
+  title: { default: "Dual Lens", template: "%s | Dual Lens" },
+  description: "Two independent AI evaluations, fixed rules, and a human judge for every doubt",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html
-      lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-    >
-      <body className="min-h-full flex flex-col">{children}</body>
+    <html lang="en" className={atkinson.variable}>
+      <body className="flex min-h-dvh flex-col font-sans text-base antialiased">
+        <Providers>{children}</Providers>
+      </body>
     </html>
   );
 }
