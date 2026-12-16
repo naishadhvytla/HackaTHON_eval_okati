@@ -27,7 +27,7 @@ import contextlib
 import logging
 import secrets
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Final
@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.audit.store import append_audit
 from app.config import ModelPrice
+from app.db.configuration import Configuration, load_configuration
 from app.db.engine import describe_error, is_outage
 from app.db.evidence import UnusableSubmissionError, load_sources, store_package
 from app.db.jobs import (
@@ -196,6 +197,24 @@ async def _audit(
         entity_type="evaluation_job",
         entity_id=str(job.id),
         details={"worker": job.worker_id, **details},
+    )
+
+
+async def _with_settings(engine: AsyncEngine, config: WorkerConfig) -> WorkerConfig:
+    """What an administrator has changed counts for the whole next job (UC-13)."""
+    policy = config.policy
+    defaults = Configuration(
+        auto_finalization_enabled=config.auto_finalization_enabled,
+        criterion_gap_limit=policy.gap_limit,
+        llm_max_attempts=policy.retry.max_attempts,
+    )
+    async with engine.connect() as connection:
+        now = await load_configuration(connection, defaults, config.models)
+    retry = replace(policy.retry, max_attempts=now.llm_max_attempts)
+    return replace(
+        config,
+        auto_finalization_enabled=now.auto_finalization_enabled,
+        policy=replace(policy, retry=retry, gap_limit=now.criterion_gap_limit),
     )
 
 
@@ -382,6 +401,7 @@ async def process_next(
     engine: AsyncEngine, config: WorkerConfig, *, clock: Clock = database_time
 ) -> bool:
     """Process one job from claim to stored result. Return False if no job was waiting."""
+    config = await _with_settings(engine, config)
     job = await _claim(engine, config, clock)
     if job is None:
         return False

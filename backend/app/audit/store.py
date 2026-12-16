@@ -7,11 +7,13 @@ A transaction-scoped advisory lock serialises appends, so two writers can never 
 If the append fails, the whole transaction rolls back, and so does the action (TC-25).
 """
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Final
+from typing import Any, Final
 
-from sqlalchemy import insert, select, text
+from sqlalchemy import Boolean, case, cast, insert, literal_column, select, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.audit.chain import (
@@ -26,6 +28,8 @@ from app.db.models import audit_logs
 
 # A fixed 64-bit key for pg_advisory_xact_lock ("duallens" in ASCII).
 AUDIT_LOCK_KEY: Final = 0x6475616C6C656E73
+PAGE_SIZE: Final = 50
+_IS_OBJECT: Final = literal_column("event_json IS JSON OBJECT", Boolean)
 
 
 async def append_audit(  # noqa: PLR0913 - one argument per audit field
@@ -81,7 +85,44 @@ async def verify_stored_chain(connection: AsyncConnection) -> ChainReport:
         ).order_by(audit_logs.c.sequence)
     )
     rows = [ChainedRow(r.sequence, r.event_json, r.previous_hash, r.row_hash) for r in result]
-    return verify_chain(rows)
+    return await asyncio.to_thread(verify_chain, rows)  # a long log takes seconds
+
+
+async def last_row(connection: AsyncConnection) -> Any:
+    """Its number and hash, or None if the log is empty."""
+    found = await connection.execute(
+        select(audit_logs.c.sequence, audit_logs.c.row_hash)
+        .order_by(audit_logs.c.sequence.desc())
+        .limit(1)
+    )
+    return found.one_or_none()
+
+
+async def has_row(connection: AsyncConnection, anchor: str) -> bool:
+    """Whether the row an earlier check named, as ``number:hash``, is still there unchanged."""
+    number, _, row_hash = anchor.partition(":")
+    stored = select(audit_logs.c.row_hash).where(audit_logs.c.sequence == int(number))
+    return await connection.scalar(stored) == row_hash
+
+
+async def search_events(
+    connection: AsyncConnection, *, action: str | None, entity_id: str | None, before: int | None
+) -> tuple[Sequence[Any], int | None]:
+    """One page, newest first, and the ``before`` of the next one."""
+    # Rows that somebody has destroyed are no JSON any more. A CASE keeps the cast away from them.
+    event = case((_IS_OBJECT, cast(audit_logs.c.event_json, JSONB)))
+    query = select(audit_logs.c.sequence, audit_logs.c.event_json)
+    if action is not None:
+        query = query.where(event["action"].astext == action)
+    if entity_id is not None:
+        query = query.where(event["entity_id"].astext == entity_id)
+    if before is not None:
+        query = query.where(audit_logs.c.sequence < before)
+    found = await connection.execute(
+        query.order_by(audit_logs.c.sequence.desc()).limit(PAGE_SIZE + 1)
+    )
+    rows = found.all()
+    return rows[:PAGE_SIZE], rows[PAGE_SIZE - 1].sequence if len(rows) > PAGE_SIZE else None
 
 
 async def finished_jobs_without_audit(connection: AsyncConnection) -> int:
@@ -92,9 +133,11 @@ async def finished_jobs_without_audit(connection: AsyncConnection) -> int:
     """
     missing = await connection.execute(
         text(
-            "SELECT count(*) FROM evaluation_jobs j WHERE j.state <> 'PENDING' AND NOT EXISTS ("
-            "SELECT 1 FROM audit_logs a WHERE a.event_json::jsonb ->> 'action' = 'job.evaluated' "
-            "AND a.event_json::jsonb ->> 'entity_id' = j.id::text)"
+            "SELECT count(*) FROM evaluation_jobs WHERE state <> 'PENDING' AND id::text NOT IN ("
+            "SELECT event ->> 'entity_id' FROM ("
+            "SELECT CASE WHEN event_json IS JSON OBJECT THEN event_json::jsonb END AS event "
+            "FROM audit_logs WHERE event_json LIKE '%job.evaluated%') AS found "
+            "WHERE event ->> 'action' = 'job.evaluated' AND event ->> 'entity_id' IS NOT NULL)"
         )
     )
     count: int = missing.scalar_one()

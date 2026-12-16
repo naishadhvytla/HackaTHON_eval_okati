@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app import config as app_config
 from app.api.main import create_app
-from app.api.services import Services
+from app.api.services import Services, defaults_from
 from app.auth.tokens import open_verifier
 from app.config import ConfigurationError, Settings
 from app.db.engine import build_engine
@@ -44,6 +44,8 @@ async def _serve(settings: Settings, engine: AsyncEngine, storage: FileStorage) 
             storage=storage,
             tokens=tokens,
             link_seconds=settings.signed_url_ttl_seconds,
+            defaults=defaults_from(settings),
+            models=(settings.evaluator_a_model, settings.evaluator_b_model),
         )
         config = uvicorn.Config(
             create_app(settings, services),

@@ -161,7 +161,8 @@ async def test_the_organizer_follows_the_progress(
     assert teams == ["Team 0", "Team 1", "Team 2", "Late"]
     first, second, *_ = everything["submissions"]
     assert (first["id"], first["title"], first["files"]) == (projects[0], "Queue Helper", 0)
-    assert first["job"] == {"state": "PENDING", "postponements": 1, "issues": []}
+    job = first["job"]
+    assert (job["state"], job["postponements"], job["issues"]) == ("PENDING", 1, [])
     assert second["job"] is None
 
     waiting = await organizer.call("GET", f"{path}/submissions?state=SUBMITTED")
@@ -204,7 +205,9 @@ async def test_a_project_goes_from_the_form_to_the_judge(
     assert "Asha" not in package["package_json"]
     (row,) = (await organizer.call("GET", f"{path}/submissions"))["submissions"]
     assert (row["state"], row["job"]["state"]) == ("PENDING_HUMAN_REVIEW", "SENT_FOR_REVIEW")
-    assert (await asha.call("GET", project))["state"] == "PENDING_HUMAN_REVIEW"
+    # The team must not see from the state whether the evaluators agreed.
+    assert (await asha.call("GET", project))["state"] == "UNDER_EVALUATION"
+    assert (await organizer.call("GET", project))["state"] == "PENDING_HUMAN_REVIEW"
 
 
 async def test_a_large_hackathon_is_started_in_several_requests(

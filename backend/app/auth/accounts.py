@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.audit.store import append_audit
 from app.auth.tokens import Claims
 from app.db.models import user_profiles, user_roles, users
+from app.domain.refusals import RefusedError
 from app.domain.roles import Role
 
 PAGE_SIZE: Final = 50
@@ -97,6 +98,10 @@ async def register(
     if created.rowcount == 0:
         existing = await find_account(connection, claims.user_id)
         if existing is None:
+            own = select(users.c.id).where(users.c.id == claims.user_id)
+            if await connection.scalar(own) is not None:
+                msg = "This account was deleted."
+                raise RefusedError(msg)
             raise AddressTakenError
         return existing, False
     await connection.execute(

@@ -22,7 +22,7 @@ from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException
 from starlette.middleware.body_limit import MAX_BODY_SIZE_SCOPE_KEY
 
-from app.domain.refusals import NoAccessError, RefusedError
+from app.domain.refusals import NoAccessError, RefusedError, WrongInputError
 from app.domain.states import IllegalTransitionError
 from app.intake.storage import StorageError
 from app.intake.validate import RejectedFileError, Rejection
@@ -86,12 +86,22 @@ _SQL_CODES: Final = {
 }
 
 
+_LIMITS: Final = {
+    "less_than_equal": ("le", "It can be at most"),
+    "greater_than_equal": ("ge", "It must be at least"),
+    "greater_than": ("gt", "It must be more than"),
+    "decimal_max_places": ("decimal_places", "Digits after the point, at most:"),
+}
 _FIELD_MESSAGES: Final = {
     "missing": "This is needed.",
     "extra_forbidden": "This is not a known field.",
     "string_too_short": "Please enter some text.",
     "literal_error": "Please agree to this first.",  # the only fixed value we ask for is consent
     "timezone_aware": "The time needs a timezone.",
+    "bool_parsing": "Choose yes or no.",
+    "too_short": "Choose at least one.",
+    "decimal_parsing": "Enter a number.",
+    "int_parsing": "Enter a whole number.",
 }
 
 
@@ -173,6 +183,10 @@ def _field_message(error: Mapping[str, Any]) -> str:
         return str(error["ctx"]["error"])  # written by us
     if kind == "string_too_long":
         return f"At most {error['ctx']['max_length']} characters are possible."
+    limit = _LIMITS.get(kind)
+    if limit is not None:
+        key, words = limit
+        return f"{words} {error['ctx'][key]}."
     message: str = _FIELD_MESSAGES.get(kind, error["msg"])
     return message
 
@@ -203,6 +217,11 @@ async def _wrong_state(request: Request, _: IllegalTransitionError) -> JSONRespo
 async def _refused(request: Request, exc: RefusedError) -> JSONResponse:
     fields = [FieldProblem(field=name, message="Please fill this in.") for name in exc.fields]
     return error_response(_number(request), ErrorCode.CONFLICT, str(exc), fields=fields)
+
+
+async def _wrong_input(request: Request, exc: WrongInputError) -> JSONResponse:
+    problem = FieldProblem(field=exc.field, message=str(exc))
+    return error_response(_number(request), ErrorCode.VALIDATION_FAILED, fields=[problem])
 
 
 async def _no_access(request: Request, _: NoAccessError) -> JSONResponse:
@@ -238,6 +257,7 @@ def handle_errors(app: FastAPI) -> None:
     app.exception_handler(HTTPException)(_http)
     app.exception_handler(IllegalTransitionError)(_wrong_state)
     app.exception_handler(RefusedError)(_refused)
+    app.exception_handler(WrongInputError)(_wrong_input)
     app.exception_handler(NoAccessError)(_no_access)
     app.exception_handler(DBAPIError)(_database)
     app.exception_handler(RejectedFileError)(_rejected_file)

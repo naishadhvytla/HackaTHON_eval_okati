@@ -69,4 +69,5 @@ def require_role(role: Role) -> Callable[[Account], Awaitable[Account]]:
 
 type Student = Annotated[Account, Depends(require_role(Role.STUDENT))]
 type Organizer = Annotated[Account, Depends(require_role(Role.ORGANIZER))]
+type Judge = Annotated[Account, Depends(require_role(Role.JUDGE))]
 type Administrator = Annotated[Account, Depends(require_role(Role.ADMINISTRATOR))]

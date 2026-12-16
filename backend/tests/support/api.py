@@ -11,7 +11,7 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.api.main import create_app
-from app.api.services import Services
+from app.api.services import Services, defaults_from
 from app.config import Settings
 from app.intake.storage import LocalStorage
 from tests.support.auth import KeyServer, verifier
@@ -51,12 +51,15 @@ def application(
     **values: Any,
 ) -> FastAPI:
     """Without Supabase nobody can sign in. ``keys`` is where its keys come from."""
+    configured = settings(**values)
     services = Services(
         engine=engine or unreachable_engine(),
         storage=LocalStorage(root or Path("nowhere")),
         tokens=verifier(keys) if has_supabase else None,
+        defaults=defaults_from(configured),
+        models=(configured.evaluator_a_model, configured.evaluator_b_model),
     )
-    return create_app(settings(**values), services)
+    return create_app(configured, services)
 
 
 @asynccontextmanager

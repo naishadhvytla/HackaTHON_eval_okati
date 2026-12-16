@@ -15,7 +15,7 @@ from pydantic import (
     field_validator,
 )
 
-from app.api.fields import NEEDS_TEXT, Form, Line, Paragraphs
+from app.api.fields import NEEDS_TEXT, Form, Line, Paragraphs, number
 from app.api.services import UseServices
 from app.auth.accounts import Account
 from app.auth.signed_in import Organizer, SignedIn
@@ -101,7 +101,7 @@ def _view(row: Any, account: Account) -> HackathonView:
             if name not in {"is_own", "budget_cap"}
         },
         is_own=is_own,
-        budget_cap=None if cap is None else f"{cap.normalize():f}",
+        budget_cap=number(cap),
     )
 
 
@@ -151,7 +151,7 @@ async def edit(
     return _view(made, organizer)
 
 
-async def _move(
+async def move(
     services: UseServices, hackathon_id: uuid.UUID, organizer: Account, target: HackathonState
 ) -> HackathonView:
     async with as_person(services.engine, organizer.id) as connection:
@@ -164,7 +164,7 @@ async def _move(
 async def publish(
     hackathon_id: uuid.UUID, organizer: Organizer, services: UseServices
 ) -> HackathonView:
-    return await _move(services, hackathon_id, organizer, HackathonState.PUBLISHED)
+    return await move(services, hackathon_id, organizer, HackathonState.PUBLISHED)
 
 
 @router.post("/{hackathon_id}/close")
@@ -172,4 +172,4 @@ async def close(
     hackathon_id: uuid.UUID, organizer: Organizer, services: UseServices
 ) -> HackathonView:
     """Close the submissions for good, even before the deadline. The web page asks first."""
-    return await _move(services, hackathon_id, organizer, HackathonState.SUBMISSIONS_CLOSED)
+    return await move(services, hackathon_id, organizer, HackathonState.SUBMISSIONS_CLOSED)

@@ -78,11 +78,25 @@ def _config(url: URL, patch: pytest.MonkeyPatch) -> Config:
     return Config(str(BACKEND / "alembic.ini"))
 
 
+async def _accept_benchmark(url: URL) -> None:
+    """For the two scripted models. Without it nothing is ever finalized by the rule."""
+    engine = create_async_engine(url)
+    try:
+        await _run(
+            engine,
+            "INSERT INTO benchmark_runs (model_a, model_b, metrics, accepted) "
+            "VALUES ('model-a', 'model-b', '{}', true)",
+        )
+    finally:
+        await engine.dispose()
+
+
 @pytest.fixture(scope="session")
 def template_database() -> str:
     asyncio.run(_recreate(TEMPLATE_DATABASE))
     with pytest.MonkeyPatch.context() as patch:
         command.upgrade(_config(_url(TEMPLATE_DATABASE), patch), "head")
+    asyncio.run(_accept_benchmark(_url(TEMPLATE_DATABASE)))
     return TEMPLATE_DATABASE
 
 

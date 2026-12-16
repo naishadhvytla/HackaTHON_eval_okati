@@ -284,6 +284,12 @@ $$;
 GUARD_HACKATHON = """
 CREATE FUNCTION guard_hackathon() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
+    IF NEW.spot_check_drawn_at IS DISTINCT FROM OLD.spot_check_drawn_at
+        AND OLD.spot_check_drawn_at IS NOT NULL
+    THEN
+        RAISE EXCEPTION 'the spot check of hackathon % is drawn once', OLD.id
+            USING ERRCODE = 'restrict_violation';
+    END IF;
     IF OLD.state NOT IN ('DRAFT', 'PUBLISHED')
         AND (NEW.problem_statement, NEW.min_team_size, NEW.max_team_size, NEW.owner_id)
             IS DISTINCT FROM
@@ -524,6 +530,14 @@ RULES = {
         "managed_rubrics",
         "SELECT id FROM public.rubrics WHERE hackathon_id IN (SELECT public.my_hackathons())",
     ),
+    # For those who deal with a result. A team gets its score from the API, after the release.
+    "may_see_result": _asks(
+        "may_see_result",
+        "asked_id uuid",
+        "public.sees_all() OR EXISTS (SELECT FROM public.submissions WHERE id = asked_id "
+        "AND (hackathon_id IN (SELECT public.my_hackathons()) "
+        "OR id IN (SELECT public.my_reviews())))",
+    ),
     "reviewed_submissions": _lists(
         "reviewed_submissions",
         "SELECT public.managed_submissions() UNION SELECT public.my_reviews()",
@@ -534,15 +548,10 @@ RULES = {
         "SELECT hackathon_id FROM public.team_members WHERE user_id = public.current_person() "
         "UNION SELECT hackathon_id FROM public.submissions WHERE id IN (SELECT public.my_reviews())",
     ),
-    "visible_results": _lists(
-        "visible_results",
-        "SELECT public.reviewed_submissions() UNION SELECT id FROM public.submissions "
-        "WHERE state = 'RELEASED' AND team_id IN (SELECT public.my_teams())",
-    ),
     "visible_jobs": _lists(
         "visible_jobs",
         "SELECT id FROM public.evaluation_jobs "
-        "WHERE submission_id IN (SELECT public.visible_results())",
+        "WHERE submission_id IN (SELECT public.reviewed_submissions())",
     ),
     "visible_evaluations": _lists(
         "visible_evaluations",
@@ -563,6 +572,160 @@ RULES = {
         "WHERE role = 'JUDGE' AND public.holds('ORGANIZER')",
     ),
 }
+# The score that counts: the latest correction, else the judge's, else the one by the rule (FR-15).
+CURRENT_SCORE = """
+CREATE FUNCTION current_score(asked_id uuid) RETURNS numeric
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+    SELECT coalesce(
+        (SELECT new_score FROM public.corrections WHERE submission_id = asked_id
+            ORDER BY corrected_at DESC LIMIT 1),
+        r.final_score, v.final_score)
+    FROM public.submissions s JOIN public.evaluation_jobs j ON j.submission_id = s.id
+        LEFT JOIN public.manual_reviews r ON r.job_id = j.id
+        LEFT JOIN public.verification_results v ON v.job_id = j.id
+    WHERE s.id = asked_id AND public.may_see_result(asked_id)
+$$;
+"""
+# What has to happen before a result can be released, or NULL. A result by the rule waits for the
+# draw of the spot check, and if it was drawn, for the judge. If the judge disagrees, the organizer
+# answers with a correction (FR-13).
+RELEASE_WAITS_FOR = """
+CREATE FUNCTION release_waits_for(asked_id uuid) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+    SELECT CASE
+        WHEN s.state IN ('DRAFT', 'SUBMITTED', 'UNDER_EVALUATION') THEN 'EVALUATION'
+        WHEN s.state IN ('UNSUPPORTED', 'PENDING_HUMAN_REVIEW') THEN 'JUDGE'
+        WHEN s.state <> 'AUTO_FINALIZED' THEN NULL
+        WHEN h.spot_check_drawn_at IS NULL THEN 'SPOT_CHECK_DRAW'
+        WHEN c.id IS NOT NULL AND c.outcome IS NULL THEN 'SPOT_CHECK'
+        WHEN c.outcome = 'DISAGREES' AND NOT EXISTS (
+            SELECT FROM public.corrections k
+                WHERE k.submission_id = s.id AND k.corrected_at >= c.checked_at)
+            THEN 'CORRECTION'
+    END
+    FROM public.submissions s
+        JOIN public.hackathons h ON h.id = s.hackathon_id
+        LEFT JOIN public.evaluation_jobs j ON j.submission_id = s.id
+        LEFT JOIN public.spot_checks c ON c.job_id = j.id
+    WHERE s.id = asked_id AND public.may_see_result(asked_id)
+$$;
+"""
+
+# A judge decides once, about a job that waits for one. Only a project without any evidence can stay
+# without a score (DEC-24).
+GUARD_MANUAL_REVIEW = """
+CREATE FUNCTION guard_manual_review() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+    job_state text;
+BEGIN
+    SELECT state INTO job_state FROM public.evaluation_jobs WHERE id = NEW.job_id;
+    IF job_state IS DISTINCT FROM 'SENT_FOR_REVIEW' THEN
+        RAISE EXCEPTION 'job % is not waiting for a judge', NEW.job_id
+            USING ERRCODE = 'restrict_violation';
+    ELSIF NEW.final_score IS NULL AND NOT EXISTS (
+        SELECT FROM public.verification_results
+            WHERE job_id = NEW.job_id AND reasons ? 'UNSUPPORTED')
+    THEN
+        RAISE EXCEPTION 'job % may have evidence, so it needs a score', NEW.job_id
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    NEW.finalized_at := clock_timestamp();
+    RETURN NEW;
+END
+$$;
+"""
+# Nobody judges in a hackathon they take part in (FR-14(c)), and nobody is replaced after deciding.
+# FOR KEY SHARE waits for an administrator who is taking the role away.
+GUARD_REVIEW_ASSIGNMENT = """
+CREATE FUNCTION guard_review_assignment() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+    IF public.current_person() IS NULL THEN
+        RETURN COALESCE(NEW, OLD);
+    END IF;
+    IF TG_OP <> 'DELETE' THEN
+        PERFORM FROM public.user_roles
+            WHERE user_id = NEW.judge_id AND role = 'JUDGE' FOR KEY SHARE;
+    END IF;
+    IF NOT EXISTS (
+        SELECT FROM public.evaluation_jobs j LEFT JOIN public.spot_checks c ON c.job_id = j.id
+            WHERE j.id = COALESCE(NEW.job_id, OLD.job_id)
+            AND (j.state = 'SENT_FOR_REVIEW' OR (c.id IS NOT NULL AND c.outcome IS NULL)))
+    THEN
+        RAISE EXCEPTION 'this job is not waiting for a judge' USING ERRCODE = 'restrict_violation';
+    ELSIF TG_OP <> 'DELETE' AND (
+        NOT EXISTS (
+            SELECT FROM public.user_roles WHERE user_id = NEW.judge_id AND role = 'JUDGE')
+        OR EXISTS (
+            SELECT FROM public.evaluation_jobs j
+                JOIN public.submissions s ON s.id = j.submission_id
+                JOIN public.team_members m ON m.hackathon_id = s.hackathon_id
+                WHERE j.id = NEW.job_id AND m.user_id = NEW.judge_id))
+    THEN
+        RAISE EXCEPTION 'this person may not judge this job' USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN COALESCE(NEW, OLD);
+END
+$$;
+"""
+GUARD_SPOT_CHECK = """
+CREATE FUNCTION guard_spot_check() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+    may_change text[] := ARRAY['outcome', 'note', 'checked_by', 'checked_at'];
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.outcome IS NULL AND EXISTS (
+            SELECT FROM public.evaluation_jobs WHERE id = NEW.job_id AND state = 'AUTO_FINALIZED')
+        THEN
+            RETURN NEW;
+        END IF;
+        RAISE EXCEPTION 'only a result by the rule is drawn for a spot check'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF OLD.outcome IS NOT NULL OR NEW.outcome IS NULL
+        OR to_jsonb(NEW) - may_change <> to_jsonb(OLD) - may_change
+        OR NEW.checked_by <> coalesce(public.current_person(), NEW.checked_by)
+    THEN
+        RAISE EXCEPTION 'a spot check is answered once, by its judge'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    NEW.checked_at := clock_timestamp();
+    RETURN NEW;
+END
+$$;
+"""
+# The latest change counts, so nobody may choose its time.
+GUARD_CONFIG_CHANGE = """
+CREATE FUNCTION guard_config_change() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+BEGIN
+    NEW.changed_at := clock_timestamp();
+    RETURN NEW;
+END
+$$;
+"""
+# Each correction names the score it replaces. The lock makes two at once wait for each other.
+GUARD_CORRECTION = """
+CREATE FUNCTION guard_correction() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+    project record;
+BEGIN
+    SELECT state, team_id INTO project FROM public.submissions
+        WHERE id = NEW.submission_id FOR NO KEY UPDATE;
+    IF project.state NOT IN ('AUTO_FINALIZED', 'FINALIZED', 'RELEASED')
+        OR NEW.previous_score IS DISTINCT FROM public.current_score(NEW.submission_id)
+        OR EXISTS (SELECT FROM public.team_members
+            WHERE team_id = project.team_id AND user_id = NEW.corrected_by)
+    THEN
+        RAISE EXCEPTION 'submission % cannot be corrected this way', NEW.submission_id
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    NEW.corrected_at := clock_timestamp();
+    RETURN NEW;
+END
+$$;
+"""
 # Adding to the log needs its last row, which people may not read.
 AUDIT_HEAD = """
 CREATE FUNCTION audit_head() RETURNS TABLE (last_sequence bigint, last_hash text)
@@ -597,12 +760,15 @@ BEGIN
         END IF;
     ELSIF TG_OP = 'UPDATE' AND (
         (OLD.state = 'SUBMITTED' AND NEW.state = 'UNDER_EVALUATION')
-        OR (OLD.state <> 'RELEASED' AND NEW.state = 'RELEASED'))
+        OR (OLD.state <> 'RELEASED' AND NEW.state = 'RELEASED'
+            AND public.release_waits_for(OLD.id) IS NULL))
     THEN
         is_allowed := public.holds('ADMINISTRATOR')
             OR OLD.hackathon_id IN (SELECT public.my_hackathons());
     ELSIF TG_OP = 'UPDATE' AND OLD.state = 'PENDING_HUMAN_REVIEW' AND NEW.state = 'FINALIZED' THEN
-        is_allowed := OLD.id IN (SELECT public.my_reviews());
+        is_allowed := OLD.id IN (SELECT public.my_reviews()) AND EXISTS (
+            SELECT FROM public.manual_reviews r JOIN public.evaluation_jobs j ON j.id = r.job_id
+                WHERE j.submission_id = OLD.id AND r.judge_id = public.current_person());
     END IF;
     IF is_allowed THEN
         RETURN COALESCE(NEW, OLD);
@@ -612,7 +778,8 @@ BEGIN
 END
 $$;
 """
-# An organizer starts a job and a judge finishes it. Everything else is the worker's.
+# An organizer starts a job and a judge finishes it, after storing the decision. Everything else is
+# the worker's.
 GUARD_JOB_BY_PERSON = """
 CREATE FUNCTION guard_job_by_person() RETURNS trigger
 LANGUAGE plpgsql SET search_path = '' AS $$
@@ -629,6 +796,8 @@ BEGIN
         END IF;
     ELSIF OLD.state = 'SENT_FOR_REVIEW' AND NEW.state = 'FINALIZED'
         AND OLD.id IN (SELECT public.my_review_jobs())
+        AND EXISTS (SELECT FROM public.manual_reviews
+            WHERE job_id = OLD.id AND judge_id = public.current_person())
         AND to_jsonb(NEW) - may_change = to_jsonb(OLD) - may_change
     THEN
         RETURN NEW;
@@ -698,7 +867,7 @@ PERSONAL: dict[str, tuple[str, ...]] = {
     ),
     "evaluation_packages": (_in("submission_id", "reviewed_submissions"), "false"),
     "evaluation_jobs": (
-        _in("submission_id", "visible_results"),
+        _in("submission_id", "reviewed_submissions"),
         _in("submission_id", "managed_submissions"),
         _in("submission_id", "reviewed_submissions"),
     ),
@@ -715,14 +884,20 @@ PERSONAL: dict[str, tuple[str, ...]] = {
         _in("job_id", "managed_jobs"),
     ),
     "corrections": (
-        _in("submission_id", "visible_results"),
+        _in("submission_id", "reviewed_submissions"),
         f"corrected_by = {ME} AND {_in('submission_id', 'managed_submissions')}",
     ),
-    "spot_checks": (_in("job_id", "managed_jobs"), _in("job_id", "managed_jobs")),
+    # The organizer draws them, and only the judge answers.
+    "spot_checks": (
+        _in("job_id", "managed_jobs", "my_review_jobs"),
+        _in("job_id", "managed_jobs"),
+        _in("job_id", "my_review_jobs"),
+    ),
     "notification_outbox": ("false", _in("recipient_id", "visible_people"), "false"),
     "audit_logs": ("false", "true"),
-    "benchmark_runs": ("false", "false"),
-    "config_changes": ("false", "false"),
+    "benchmark_runs": ("(SELECT public.holds('ORGANIZER'))", "false"),
+    # Drawing the spot check needs the present share.
+    "config_changes": ("(SELECT public.holds('ORGANIZER'))", "false"),
 }
 
 FUNCTIONS = {
@@ -741,9 +916,27 @@ FUNCTIONS = {
     "audit_head": AUDIT_HEAD,
     "current_person": CURRENT_PERSON,
     **RULES,
+    "current_score": CURRENT_SCORE,
+    "release_waits_for": RELEASE_WAITS_FOR,
+    "guard_manual_review": GUARD_MANUAL_REVIEW,
+    "guard_review_assignment": GUARD_REVIEW_ASSIGNMENT,
+    "guard_spot_check": GUARD_SPOT_CHECK,
+    "guard_correction": GUARD_CORRECTION,
+    "guard_config_change": GUARD_CONFIG_CHANGE,
     "guard_submission_by_person": GUARD_SUBMISSION_BY_PERSON,
     "guard_job_by_person": GUARD_JOB_BY_PERSON,
 }
+
+
+# The application calls these itself. The others run as triggers.
+CALLED_DIRECTLY = (
+    "submission_text_is_due",
+    "audit_head",
+    "current_person",
+    "current_score",
+    "release_waits_for",
+    *RULES,
+)
 
 
 def _trigger(
@@ -807,6 +1000,17 @@ def _create_triggers() -> None:
         "evaluation_jobs",
         "guard_job_by_person",
     )
+    _trigger("manual_reviews_once", "BEFORE INSERT", "manual_reviews", "guard_manual_review")
+    _trigger(
+        "review_assignments_fair",
+        "BEFORE INSERT OR UPDATE OR DELETE",
+        "review_assignments",
+        "guard_review_assignment",
+    )
+    _trigger("spot_checks_once", "BEFORE INSERT OR UPDATE", "spot_checks", "guard_spot_check")
+    _trigger("config_changes_now", "BEFORE INSERT", "config_changes", "guard_config_change")
+    _trigger("spot_checks_no_delete", "BEFORE DELETE", "spot_checks", "forbid_change")
+    _trigger("corrections_in_order", "BEFORE INSERT", "corrections", "guard_correction")
     _trigger("hackathons_task", "BEFORE UPDATE", "hackathons", "guard_hackathon")
     _trigger("team_members_fixed", "BEFORE INSERT OR DELETE", "team_members", "guard_team_members")
     _trigger("audit_logs_continue_chain", "BEFORE INSERT", "audit_logs", "guard_audit_chain")
@@ -845,7 +1049,7 @@ def _set_access() -> None:
     # Postgres lets everyone call a new function, and Supabase offers it over its API.
     for function in FUNCTIONS:
         op.execute(f"REVOKE ALL ON FUNCTION {function} FROM PUBLIC")
-    for function in ("submission_text_is_due", "audit_head", "current_person", *RULES):
+    for function in CALLED_DIRECTLY:
         op.execute(f"GRANT EXECUTE ON FUNCTION {function} TO dual_lens_app")
     op.execute(CLOSE_PUBLIC_API)
 
@@ -896,6 +1100,10 @@ def upgrade() -> None:
             sa.DateTime(timezone=True),
             server_default=sa.text("now()"),
             nullable=False,
+        ),
+        sa.CheckConstraint(
+            "key IN ('auto_finalization_enabled', 'criterion_gap_limit', 'spot_check_share', 'llm_max_attempts')",
+            name=op.f("ck_config_changes_key_valid"),
         ),
         sa.ForeignKeyConstraint(
             ["changed_by"],
@@ -1670,9 +1878,7 @@ def upgrade() -> None:
             ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_review_assignments")),
-        sa.UniqueConstraint(
-            "job_id", "judge_id", name=op.f("uq_review_assignments_job_id_judge_id")
-        ),
+        sa.UniqueConstraint("job_id", name=op.f("uq_review_assignments_job_id")),
     )
     op.create_index(
         op.f("ix_review_assignments_assigned_by"),
@@ -1681,10 +1887,7 @@ def upgrade() -> None:
         unique=False,
     )
     op.create_index(
-        op.f("ix_review_assignments_judge_id_job_id"),
-        "review_assignments",
-        ["judge_id", "job_id"],
-        unique=False,
+        op.f("ix_review_assignments_judge_id"), "review_assignments", ["judge_id"], unique=False
     )
     op.create_table(
         "spot_checks",
@@ -1693,6 +1896,7 @@ def upgrade() -> None:
         sa.Column("method", sa.Text(), nullable=False),
         sa.Column("share", sa.Numeric(), nullable=False),
         sa.Column("outcome", sa.Text(), nullable=True),
+        sa.Column("note", sa.Text(), nullable=True),
         sa.Column("checked_by", sa.Uuid(), nullable=True),
         sa.Column(
             "selected_at",
@@ -1701,6 +1905,21 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("checked_at", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint(
+            "char_length(btrim(note, E' \\t\\r\\n')) >= 30",
+            name=op.f("ck_spot_checks_note_min_length"),
+        ),
+        sa.CheckConstraint(
+            "outcome IN ('AGREES', 'DISAGREES')", name=op.f("ck_spot_checks_outcome_valid")
+        ),
+        sa.CheckConstraint(
+            "outcome IS DISTINCT FROM 'DISAGREES' OR note IS NOT NULL",
+            name=op.f("ck_spot_checks_disagreement_with_a_reason"),
+        ),
+        sa.CheckConstraint(
+            "(outcome IS NULL) = (checked_by IS NULL) AND (outcome IS NULL) = (checked_at IS NULL)",
+            name=op.f("ck_spot_checks_checked_completely"),
+        ),
         sa.CheckConstraint("share > 0 AND share <= 1", name=op.f("ck_spot_checks_share_range")),
         sa.ForeignKeyConstraint(
             ["checked_by"],
@@ -1828,7 +2047,7 @@ def downgrade() -> None:
     op.drop_table("verification_results")
     op.drop_index(op.f("ix_spot_checks_checked_by"), table_name="spot_checks")
     op.drop_table("spot_checks")
-    op.drop_index(op.f("ix_review_assignments_judge_id_job_id"), table_name="review_assignments")
+    op.drop_index(op.f("ix_review_assignments_judge_id"), table_name="review_assignments")
     op.drop_index(op.f("ix_review_assignments_assigned_by"), table_name="review_assignments")
     op.drop_table("review_assignments")
     op.drop_index(op.f("ix_manual_reviews_judge_id"), table_name="manual_reviews")

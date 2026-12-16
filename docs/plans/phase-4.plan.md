@@ -98,7 +98,12 @@ A file that is encrypted, corrupt, empty or too slow raises `UnreadableFileError
 - **Locks:** what changes a team or its project locks the submission first, then the hackathon. What changes a hackathon or its rubric locks the hackathon. Starting locks the hackathon and then only projects that nobody else uses.
 - **Without a named person:** joining, leaving and starting. Each checks the rights itself, and its comment says why.
 - **Request bodies** are built on `Form`, which refuses unknown fields.
-- **For slice 4.11:** a judge must not get the work of their own team. Completing a hackathon is still missing.
+
+### 4.11 Judging, results and administration
+
+- **Where things are:** the steps in `app/review/`, `app/db/configuration.py` and `app/auth/deletion.py`; the endpoints in `app/api/{reviews,results,admin}.py`.
+- **Once only:** two database functions say which score counts (`current_score`) and what a result still waits for (`release_waits_for`). The triggers, the release and the organizer's list all use them.
+- **For the frontend:** `waiting_for` in the organizer's list says what to do next for each project. Repeat a release while `waiting` goes down.
 
 ## Decisions
 

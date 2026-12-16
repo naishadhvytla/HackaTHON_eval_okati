@@ -12,6 +12,12 @@ import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from enum import StrEnum
+
+
+class SpotCheckOutcome(StrEnum):
+    AGREES = "AGREES"
+    DISAGREES = "DISAGREES"
 
 
 @dataclass(frozen=True, slots=True)

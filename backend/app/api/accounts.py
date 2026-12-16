@@ -67,7 +67,7 @@ def _view(account: Account) -> AccountView:
 
 
 @asynccontextmanager
-async def _explained() -> AsyncIterator[None]:
+async def explained() -> AsyncIterator[None]:
     """Say what is wrong in words that people understand."""
     try:
         yield
@@ -93,7 +93,7 @@ async def register(
     profile: ProfileUpdate, claims: TokenHolder, services: UseServices, response: Response
 ) -> AccountView:
     """Make a Student account for the person who signed in. 200 if there is one already."""
-    async with _explained(), as_person(services.engine, claims.user_id) as connection:
+    async with explained(), as_person(services.engine, claims.user_id) as connection:
         account, is_new = await accounts.register(
             connection,
             claims,
@@ -109,7 +109,7 @@ async def register(
 @router.post("/account/sign-in", dependencies=signing_in)
 async def sign_in(account: SignedIn, claims: TokenHolder, services: UseServices) -> AccountView:
     """The web page calls this once after each sign-in."""
-    async with _explained(), as_person(services.engine, account.id) as connection:
+    async with explained(), as_person(services.engine, account.id) as connection:
         now = await database_time(connection)
         return _view(await accounts.record_sign_in(connection, account, claims, now=now))
 
@@ -121,7 +121,7 @@ async def show(account: SignedIn) -> AccountView:
 
 @router.put("/account", dependencies=[Depends(limited_by_person(LIMITS.own_account))])
 async def change(profile: ProfileUpdate, account: SignedIn, services: UseServices) -> AccountView:
-    async with _explained(), as_person(services.engine, account.id) as connection:
+    async with explained(), as_person(services.engine, account.id) as connection:
         changed = await accounts.change_profile(
             connection,
             account,
@@ -160,7 +160,7 @@ async def search(
 async def _change_role(
     services: UseServices, administrator: Account, user_id: uuid.UUID, role: Role, *, granted: bool
 ) -> AccountView:
-    async with _explained(), as_person(services.engine, administrator.id) as connection:
+    async with explained(), as_person(services.engine, administrator.id) as connection:
         changed = await accounts.change_role(
             connection,
             administrator=administrator.id,

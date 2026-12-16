@@ -12,7 +12,7 @@ import asyncio
 import contextlib
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Final
@@ -43,21 +43,33 @@ logger = logging.getLogger("dual_lens.mail")
 _outbox = notification_outbox.c
 
 
-async def queue_email(
+async def queue_emails(
     connection: AsyncConnection,
     *,
-    recipient_id: uuid.UUID,
+    recipients: Sequence[uuid.UUID],
     template: str,
     hackathon: str,
     now: datetime,
 ) -> None:
+    """The same email for everyone, in one statement: the database works out once, and not for
+    every single one, whom this person may write to.
+    """
+    if not recipients:
+        return
     await connection.execute(
-        insert(notification_outbox).values(
-            recipient_id=recipient_id,
-            template=template,
-            payload={"hackathon": hackathon},
-            next_attempt_at=now,
+        insert(notification_outbox)
+        .values(
+            [
+                {
+                    "recipient_id": recipient,
+                    "template": template,
+                    "payload": {"hackathon": hackathon},
+                    "next_attempt_at": now,
+                }
+                for recipient in recipients
+            ]
         )
+        .inline()  # without asking for the new ID: people may add an email, not read the queue
     )
 
 

@@ -44,9 +44,11 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase
 
 from app.domain.roles import Role
+from app.domain.settings import Setting
 from app.domain.states import HackathonState, JobState, RubricState, SubmissionState
 from app.intake.limits import MAX_FILE_BYTES
 from app.intake.validate import FileKind
+from app.review.spot_check import SpotCheckOutcome
 from app.verification.decide import D_THRESHOLD, Decision
 from app.verification.gates import ValidationStatus
 from app.verification.outcomes import FailureKind
@@ -509,12 +511,10 @@ review_assignments = Table(
     "review_assignments",
     m,
     _pk(),
-    _fk("job_id", "evaluation_jobs.id", index=False),
-    _fk("judge_id", "users.id", index=False),
+    _only("job_id", "evaluation_jobs.id"),  # one judge decides; another one replaces them
+    _fk("judge_id", "users.id"),
     _fk("assigned_by", "users.id"),
     _ts("assigned_at"),
-    UniqueConstraint("job_id", "judge_id"),
-    Index(None, "judge_id", "job_id"),
 )
 corrections = Table(
     "corrections",
@@ -539,10 +539,21 @@ spot_checks = Table(
     Column("method", Text, nullable=False),
     Column("share", Numeric(asdecimal=True), nullable=False),
     Column("outcome", Text),
+    Column("note", Text),  # why the judge disagrees, for the organizer who corrects the score
     _fk("checked_by", "users.id", nullable=True),
     _ts("selected_at"),
     _ts("checked_at", nullable=True, now=False),
     CheckConstraint("share > 0 AND share <= 1", name="share_range"),
+    _enum("outcome", SpotCheckOutcome),
+    CheckConstraint(
+        "(outcome IS NULL) = (checked_by IS NULL) AND (outcome IS NULL) = (checked_at IS NULL)",
+        name="checked_completely",
+    ),
+    CheckConstraint(
+        f"outcome IS DISTINCT FROM '{SpotCheckOutcome.DISAGREES.value}' OR note IS NOT NULL",
+        name="disagreement_with_a_reason",
+    ),
+    _min_text("note"),
 )
 audit_logs = Table(
     "audit_logs",
@@ -596,4 +607,5 @@ config_changes = Table(
     Column("justification", Text, nullable=False),
     _fk("changed_by", "users.id"),
     _ts("changed_at"),
+    _enum("key", Setting),
 )

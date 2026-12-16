@@ -1,9 +1,18 @@
-"""What people type in: kinds of text, shared by several endpoints (SEC-06)."""
+"""What people type in: kinds of text and numbers, shared by several endpoints (SEC-06)."""
 
+from decimal import Decimal
 from typing import Annotated
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+)
 
+from app.db.models import MIN_JUSTIFICATION_CHARS
 from app.guard.cleaning import clean
 
 
@@ -39,11 +48,29 @@ def _none_if_empty(value: object) -> object:
     return None if isinstance(value, str) and not value.strip() else value
 
 
+def number(value: Decimal | None) -> str | None:
+    """For an answer. As text, so that the browser cannot round it."""
+    return None if value is None else f"{value.normalize():f}"
+
+
+def _reason(value: str) -> str:
+    """Characters that do not show do not count."""
+    if len(tidy(value)) < MIN_JUSTIFICATION_CHARS:
+        msg = f"Please write at least {MIN_JUSTIFICATION_CHARS} characters."
+        raise ValueError(msg)
+    return value
+
+
 Line = Annotated[
     str, StringConstraints(max_length=200), AfterValidator(_needs_text), AfterValidator(tidy)
 ]
 Paragraphs = Annotated[
     str, StringConstraints(strip_whitespace=True, max_length=10_000), AfterValidator(_storable)
+]
+Justification = Annotated[Paragraphs, AfterValidator(_reason)]
+# SRS 5.2: 0 to 100, with one decimal place at most.
+Score = Annotated[
+    Decimal, Field(ge=0, le=100, decimal_places=1), AfterValidator(abs)  # no "-0"
 ]
 NEEDS_TEXT = AfterValidator(_needs_text)
 NONE_IF_EMPTY = BeforeValidator(_none_if_empty)

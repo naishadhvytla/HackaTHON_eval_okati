@@ -618,7 +618,11 @@ async def test_m5_an_email_address_is_unique_whatever_its_case(engine: AsyncEngi
 async def test_m8_padding_does_not_count_towards_a_justification(engine: AsyncEngine) -> None:
     seed = await _seed(engine)
     job = await _job(engine, seed)
-    sql = "INSERT INTO manual_reviews (job_id, judge_id, justification) VALUES (:j, :u, :t)"
+    sql = (
+        "INSERT INTO manual_reviews (job_id, judge_id, final_score, justification) "
+        "VALUES (:j, :u, 80, :t)"
+    )
+    await _run(engine, "UPDATE evaluation_jobs SET state = 'SENT_FOR_REVIEW'")
     with pytest.raises(DBAPIError, match="justification_min_length"):
         await _run(engine, sql, j=job, u=seed.user, t="ok" + " \t\n" * 20)
     await _run(engine, sql, j=job, u=seed.user, t=LONG)

@@ -31,6 +31,10 @@ from app.intake.validate import CheckedFile, FileKind, check_upload
 _FORM_BYTES: Final = 64 * 1024  # what the form adds around the file
 UPLOAD_SECONDS: Final = 300.0  # 10 MB over a slow line
 
+_KNOWN_TO_THE_TEAM: Final = frozenset(
+    {SubmissionState.DRAFT, SubmissionState.SUBMITTED, SubmissionState.RELEASED}
+)
+
 logger = logging.getLogger("dual_lens.api")
 router = APIRouter(
     prefix="/submissions/{submission_id}",
@@ -93,7 +97,10 @@ class SubmissionView(BaseModel):
     id: uuid.UUID
     hackathon_id: uuid.UUID
     team_id: uuid.UUID
-    state: SubmissionState
+    state: SubmissionState = Field(
+        description="A team sees UNDER_EVALUATION until the release: the other states would tell "
+        "whether the evaluators agreed"
+    )
     submitted_at: AwareDatetime | None
     title: str | None
     abstract: str | None
@@ -119,10 +126,18 @@ def _file(row: Any) -> FileView:
     )
 
 
-async def _view(connection: AsyncConnection, submission_id: uuid.UUID) -> SubmissionView:
+async def _view(
+    connection: AsyncConnection, submission_id: uuid.UUID, viewer_id: uuid.UUID
+) -> SubmissionView:
     row = await submissions.find_submission(connection, submission_id)
-    names = SubmissionView.model_fields.keys() - {"files"}
+    names = SubmissionView.model_fields.keys() - {"files", "state"}
+    state = SubmissionState(row.state)
+    if state not in _KNOWN_TO_THE_TEAM and await submissions.is_member(
+        connection, row.team_id, viewer_id
+    ):
+        state = SubmissionState.UNDER_EVALUATION
     return SubmissionView(
+        state=state,
         **{name: getattr(row, name) for name in names},
         files=[_file(file) for file in await submissions.list_files(connection, submission_id)],
     )
@@ -134,7 +149,7 @@ async def show(
 ) -> SubmissionView:
     """For the team, the organizer, and judges who have to review it."""
     async with as_person(services.engine, account.id) as connection:
-        return await _view(connection, submission_id)
+        return await _view(connection, submission_id, account.id)
 
 
 @router.put("")
@@ -146,7 +161,7 @@ async def save(
         await submissions.save_details(
             connection, submission_id, student.id, details.model_dump(), now
         )
-        return await _view(connection, submission_id)
+        return await _view(connection, submission_id, student.id)
 
 
 @router.post("/submit")
@@ -157,7 +172,7 @@ async def submit(
     async with as_person(services.engine, student.id) as connection:
         now = await database_time(connection)
         await submissions.submit(connection, submission_id, student.id, now)
-        return await _view(connection, submission_id)
+        return await _view(connection, submission_id, student.id)
 
 
 # ---------------------------------------------------------------- files

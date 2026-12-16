@@ -340,6 +340,9 @@ def test_the_types_say_what_needs_signing_in_and_what_registering_answers(app: F
     assert "security" not in schema["paths"]["/health"]["get"]
 
 
+_CORRECT = f"/submissions/{uuid.uuid4()}/corrections"
+
+
 @pytest.mark.parametrize(
     ("path", "body", "message"),
     [
@@ -349,6 +352,10 @@ def test_the_types_say_what_needs_signing_in_and_what_registering_answers(app: F
         ("/teams/join", {"code": "A" * 99}, "At most 40 characters are possible."),
         ("/teams/join", {"code": "A", "cod": "B"}, "This is not a known field."),
         (f"/submissions/{uuid.uuid4()}/submit", {"consent": False}, "Please agree to this first."),
+        (_CORRECT, {"new_score": "100.1"}, "It can be at most 100."),
+        (_CORRECT, {"new_score": "-1"}, "It must be at least 0."),
+        (_CORRECT, {"new_score": "80.55"}, "Digits after the point, at most: 1."),
+        (_CORRECT, {"new_score": "many"}, "Enter a number."),
     ],
 )
 async def test_people_understand_what_is_wrong_with_a_field(

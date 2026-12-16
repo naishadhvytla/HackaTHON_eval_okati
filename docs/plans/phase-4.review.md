@@ -219,3 +219,38 @@ Four reviewers read the change on 16 Dec 2026, before it was committed: `silent-
 ### Seen once
 
 - During one test run, two connections to the database failed with a Windows error ("the semaphore timeout period has expired"). It did not happen again, and looks like the link between Windows and Docker.
+
+## Slice 4.11: judging, results and administration
+
+`security-reviewer`, `fastapi-reviewer`, `database-reviewer` and `silent-failure-hunter` read the change on 17 Dec 2026, before it was committed. Nothing was critical. Forty-four protections were then broken on purpose, one at a time. The tests caught 37; seven of them exist twice, in the program and in the database, and got a test for each layer. All 44 are caught.
+
+### Fixed
+
+| Found by | Severity | Finding | Fix |
+|---|---|---|---|
+| database | high | With SQL of their own, a team could read its score before the release, and students that of others. | Only those who deal with a result can ask for it. |
+| database | medium | After the release, a team could read the judge's notes the same way. | Teams have no access to the result tables. The API picks out what they may know. |
+| database | medium | The spot check could be undone or drawn again with SQL. | Once only. |
+| database | low | A judge could be assigned at the moment of losing the role. | The assignment waits for the change. |
+| security | medium | The state of a project told its team whether the evaluators agreed. | "Under evaluation" until the release. |
+| security, silent failures | medium | Automatic finalization switched on in `.env` did not need a benchmark. | It always does. |
+| silent failures, FastAPI | medium | The settings showed "on" although a change of the models had switched automatic finalization off. | The page shows what is in effect, and the worker logs it. |
+| silent failures | medium | The check of the log on the page could not see a cut-off end. | It compares with an earlier anchor. |
+| FastAPI | medium | A destroyed row stopped the check and the list of the log. | Both work, and name the row. |
+| FastAPI | medium | An administrator on a team could open its evaluation before the release. | Refused. |
+| FastAPI | medium | While a judge's answer was shown, nobody else could write to the log. | It is shown afterwards. |
+| silent failures | medium | The share of the spot check could be set to 0. | Refused. |
+| silent failures | low | A project that our system could not read could stay without a score. | Only one without evidence can. |
+| security, silent failures | low | A judge with open work could be deleted, and emails went to deleted accounts. | Refused, and none are sent. |
+| security | low | Opening a review during the evaluation gave an internal error. | A clear message. |
+
+### Accepted, with reasons
+
+- **The limit for criterion gaps can also be raised above 40%**, up to just below 100%. BD-04 calls 40% the default. Open question for the owner.
+- **An organizer who can send SQL of their own** could mark the spot check as drawn without drawing it. The API never does this, and the log would lack the event of the draw (DEC-96).
+- **An unknown setting would stop the worker.** That is on purpose, and the database accepts only the four known names.
+- **Searching the log for something rare** reads all of it: 0.4 s for 100,000 events.
+
+### Not accepted
+
+- **"The locks do not exclude each other."** `key_share=True` makes `FOR NO KEY UPDATE`, which does. The database review confirmed it.

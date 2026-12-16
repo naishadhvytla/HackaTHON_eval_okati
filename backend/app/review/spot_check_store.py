@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.audit.store import append_audit
 from app.db.models import evaluation_jobs, hackathons, spot_checks, submissions
+from app.domain.refusals import RefusedError
 from app.domain.states import JobState
 from app.review.spot_check import SpotCheckSample, select_for_spot_check
 
@@ -37,8 +38,8 @@ async def draw_spot_check(  # noqa: PLR0913 - ids, actor and time, all by keywor
         .with_for_update(key_share=True)
     )
     if drawn_at.scalar_one() is not None:
-        msg = "this hackathon's spot-check sample has already been drawn"
-        raise ValueError(msg)
+        msg = "The spot check has already been drawn."
+        raise RefusedError(msg)
     in_hackathon = (
         select(evaluation_jobs.c.id)
         .join(submissions, submissions.c.id == evaluation_jobs.c.submission_id)
@@ -48,8 +49,8 @@ async def draw_spot_check(  # noqa: PLR0913 - ids, actor and time, all by keywor
         in_hackathon.where(evaluation_jobs.c.state == JobState.PENDING.value).limit(1)
     )
     if running is not None:
-        msg = "some submissions are still being evaluated"
-        raise ValueError(msg)
+        msg = "Some projects are still being evaluated."
+        raise RefusedError(msg)
     finalized = await connection.scalars(
         in_hackathon.where(evaluation_jobs.c.state == JobState.AUTO_FINALIZED.value)
     )

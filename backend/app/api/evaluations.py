@@ -6,7 +6,7 @@ from typing import Annotated, Any, Final
 from fastapi import APIRouter, Depends, Query
 from pydantic import AwareDatetime, BaseModel, Field
 
-from app.api.fields import Form
+from app.api.fields import Form, number
 from app.api.ratelimit import LIMITS
 from app.api.services import Services, UseServices
 from app.auth.signed_in import Organizer, limited_by_person
@@ -17,6 +17,7 @@ from app.domain.refusals import RefusedError
 from app.domain.roles import Role
 from app.domain.states import HackathonState, JobState, SubmissionState
 from app.evaluation.start import start_evaluation
+from app.review.release import WaitingFor
 
 STEP: Final = 20  # projects started in one transaction, so that others can write in between
 MOST_AT_ONCE: Final = 200  # in one request, which takes a few seconds
@@ -36,6 +37,7 @@ class Started(BaseModel):
 
 
 class JobView(BaseModel):
+    id: uuid.UUID
     state: JobState
     postponements: int
     issues: list[str]
@@ -49,6 +51,9 @@ class SubmissionRow(BaseModel):
     submitted_at: AwareDatetime | None
     files: int
     job: JobView | None
+    score: str | None
+    waiting_for: WaitingFor | None = Field(description="What has to happen before the release")
+    judge: str | None = Field(description="The name of the assigned judge")
 
 
 class SubmissionPage(BaseModel):
@@ -123,7 +128,12 @@ async def _start_some(
 def _row(row: Any) -> SubmissionRow:
     job = None
     if row.job_state is not None:
-        job = JobView(state=row.job_state, postponements=row.postponements, issues=row.issues)
+        job = JobView(
+            id=row.job_id,
+            state=row.job_state,
+            postponements=row.postponements,
+            issues=row.issues,
+        )
     return SubmissionRow(
         id=row.id,
         team=row.team,
@@ -132,6 +142,9 @@ def _row(row: Any) -> SubmissionRow:
         submitted_at=row.submitted_at,
         files=row.files,
         job=job,
+        score=number(row.score),
+        waiting_for=row.waiting_for,
+        judge=row.judge,
     )
 
 

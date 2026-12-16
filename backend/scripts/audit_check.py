@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app import config
-from app.audit.store import finished_jobs_without_audit, verify_stored_chain
+from app.audit.store import finished_jobs_without_audit, last_row, verify_stored_chain
 from app.db.engine import build_engine, describe_error
 from app.db.models import audit_logs
 
@@ -47,9 +47,7 @@ async def check(engine: AsyncEngine, anchor: Anchor | None = None) -> tuple[int,
     try:
         async with engine.connect() as connection:
             problem = await _problem(connection, anchor)
-            last_row = select(audit_logs.c.sequence, audit_logs.c.row_hash)
-            last_row = last_row.order_by(audit_logs.c.sequence.desc()).limit(1)
-            head = (await connection.execute(last_row)).first()
+            head = await last_row(connection)
     finally:
         await engine.dispose()
     if problem is not None:

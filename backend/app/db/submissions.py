@@ -40,6 +40,23 @@ async def find_submission(connection: AsyncConnection, submission_id: uuid.UUID)
     return row
 
 
+async def find_own_submission(
+    connection: AsyncConnection, submission_id: uuid.UUID, user_id: uuid.UUID
+) -> Any:
+    """Organizers and judges also see a submission, but it is not theirs."""
+    submission = await find_submission(connection, submission_id)
+    if not await is_member(connection, submission.team_id, user_id):
+        raise NoAccessError
+    return submission
+
+
+async def is_member(connection: AsyncConnection, team_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+    member = select(team_members.c.user_id).where(
+        team_members.c.team_id == team_id, team_members.c.user_id == user_id
+    )
+    return await connection.scalar(member) is not None
+
+
 async def list_files(connection: AsyncConnection, submission_id: uuid.UUID) -> Sequence[Any]:
     found = await connection.execute(
         select(submission_files)

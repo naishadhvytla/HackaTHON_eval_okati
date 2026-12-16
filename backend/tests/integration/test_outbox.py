@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db.models import APP_ROLE
 from app.notifications.mail import Email
-from app.notifications.outbox import LEASE, RETRY_AFTER, queue_email, run_mailer, send_next
+from app.notifications.outbox import LEASE, RETRY_AFTER, queue_emails, run_mailer, send_next
 from tests.support.database import Seed, seed_draft
 from tests.support.worker import NOW, at, change, rows
 
@@ -38,8 +38,8 @@ async def _queue(engine: AsyncEngine, *, template: str = "results_released") -> 
     async with engine.begin() as connection:
         await connection.execute(text(f"SET LOCAL ROLE {APP_ROLE}"))
         seed = await seed_draft(connection)
-        await queue_email(
-            connection, recipient_id=seed.user, template=template, hackathon="Smart Campus", now=NOW
+        await queue_emails(
+            connection, recipients=[seed.user], template=template, hackathon="Smart Campus", now=NOW
         )
     return seed
 
@@ -70,9 +70,9 @@ async def test_a_queued_email_is_sent_once(engine: AsyncEngine) -> None:
 async def test_an_email_is_queued_only_if_its_action_is_stored(engine: AsyncEngine) -> None:
     async with engine.connect() as connection:
         seed = await seed_draft(connection)
-        await queue_email(
+        await queue_emails(
             connection,
-            recipient_id=seed.user,
+            recipients=[seed.user],
             template="results_released",
             hackathon="x",
             now=NOW,

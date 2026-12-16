@@ -186,6 +186,9 @@ async def move_hackathon(
     ):
         msg = "Approve a rubric first."
         raise RefusedError(msg)
+    if target is HackathonState.COMPLETED and await _any_unreleased(connection, hackathon_id):
+        msg = "Some results have not been released yet."
+        raise RefusedError(msg)
     made = await connection.execute(
         update(hackathons)
         .where(_this.id == hackathon_id)
@@ -209,10 +212,23 @@ async def _has_approved_rubric(connection: AsyncConnection, hackathon_id: uuid.U
 
 
 async def _any_submitted(connection: AsyncConnection, hackathon_id: uuid.UUID) -> bool:
+    return await _any_besides(connection, hackathon_id, SubmissionState.DRAFT)
+
+
+async def _any_unreleased(connection: AsyncConnection, hackathon_id: uuid.UUID) -> bool:
+    return await _any_besides(
+        connection, hackathon_id, SubmissionState.DRAFT, SubmissionState.RELEASED
+    )
+
+
+async def _any_besides(
+    connection: AsyncConnection, hackathon_id: uuid.UUID, *states: SubmissionState
+) -> bool:
+    """Whether a submission is in any other state than these."""
     found = await connection.execute(
         select(submissions.c.id)
         .where(submissions.c.hackathon_id == hackathon_id)
-        .where(submissions.c.state != SubmissionState.DRAFT.value)
+        .where(submissions.c.state.not_in([state.value for state in states]))
         .limit(1)
     )
     return found.first() is not None

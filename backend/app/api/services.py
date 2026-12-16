@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.api.ratelimit import RateLimiter
 from app.auth.tokens import TokenVerifier
+from app.config import Settings
+from app.db.configuration import Configuration
 from app.intake.storage import FileStorage
 
 UPLOADS_AT_ONCE: Final = 8
@@ -21,8 +23,19 @@ class Services:
     tokens: TokenVerifier | None = None  # without Supabase, nobody can sign in
     limiter: RateLimiter = field(default_factory=RateLimiter)
     link_seconds: int = 300  # how long a link to a file works (SEC-04)
+    defaults: Configuration = field(default_factory=Configuration)  # from the environment
+    models: tuple[str, str] = ("", "")  # evaluators A and B
     # Files in memory at the same time. Others wait, for example just before a deadline.
     uploads: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(UPLOADS_AT_ONCE))
+
+
+def defaults_from(settings: Settings) -> Configuration:
+    return Configuration(
+        auto_finalization_enabled=settings.auto_finalization_enabled,
+        criterion_gap_limit=settings.criterion_gap_limit,
+        spot_check_share=settings.spot_check_share,
+        llm_max_attempts=settings.llm_max_attempts,
+    )
 
 
 def services_of(request: Request) -> Services:

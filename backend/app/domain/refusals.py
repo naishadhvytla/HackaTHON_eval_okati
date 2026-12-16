@@ -1,4 +1,4 @@
-"""Why something is not done. The API shows both messages to the person (SRS 6.3)."""
+"""Why something is not done. The API shows the message to the person (SRS 6.3)."""
 
 
 class RefusedError(ValueError):
@@ -10,6 +10,16 @@ class RefusedError(ValueError):
     def __init__(self, message: str, *, fields: tuple[str, ...] = ()) -> None:
         super().__init__(message)
         self.fields = fields
+
+
+class WrongInputError(ValueError):
+    """One field does not fit what is stored, such as a score above the maximum. The API answers
+    422.
+    """
+
+    def __init__(self, field: str, message: str) -> None:
+        super().__init__(message)
+        self.field = field
 
 
 class NoAccessError(LookupError):

@@ -11,6 +11,10 @@ TEMPLATES: Final[Mapping[str, tuple[str, str]]] = {
         "Results are out: {hackathon}",
         "The results of {hackathon} have been released. Sign in to see yours and the feedback:",
     ),
+    "result_corrected": (
+        "Your result has changed: {hackathon}",
+        "Your result of {hackathon} has been corrected. Sign in to see it:",
+    ),
     "review_assigned": (
         "A submission to review: {hackathon}",
         "A submission of {hackathon} has been assigned to you. Sign in to review it:",
