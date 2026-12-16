@@ -35,7 +35,7 @@ Each requirement in the SRS (`docs/source/SRS.pdf`), and each build invariant, i
 
 | ID | Requirement (short) | Module | Test (planned) | Phase | Status |
 |---|---|---|---|---|---|
-| FR-01 | Register and sign in with Supabase Auth; public sign-up creates a Student | `auth/`, `api/` | `tests/api/test_auth.py::test_tc01_public_signup_is_student` | 4 | planned |
+| FR-01 | Register and sign in with Supabase Auth; public sign-up creates a Student | `auth/`, `api/accounts.py` | `tests/integration/test_accounts_api.py::test_tc01_public_signup_is_student` | 4 | done, not tried on a real Supabase project |
 | FR-02 | Organizer creates, edits, publishes and closes a hackathon | `domain/states.py`, `db/`, `api/organizer/` | `tests/unit/domain/test_hackathon_states.py`, `tests/integration/test_lifecycle_rules.py::test_the_deadline_is_after_the_start`, `::test_m7_*`; the API in slice 4.10 | 3, 4 | partial |
 | FR-03 | Rubric criteria, total exactly 100, versions, approval, immutable once approved | `verification/models.py`, `api/organizer/rubrics.py`, `db/` triggers | `tests/unit/verification/test_models.py::test_tc06_rubric_total_must_be_exactly_100`, `::test_rubric_rejects_*`, `tests/integration/test_schema_rules.py::test_a_rubric_is_approved_only_if_it_totals_exactly_100`, `::test_h3_an_approved_rubric_can_only_be_superseded`; API in Phase 4 | 1, 3, 4 | partial |
 | FR-04 | Team formation; one submission per team; deadline and lock | `api/student/`, `domain/states.py`, `db/` | `tests/integration/test_lifecycle_rules.py::test_a_submitted_project_is_locked`, `::test_files_can_change_only_while_the_submission_is_a_draft`, `::test_addresses_use_https`; `tests/api/test_submissions.py::test_tc03_*` in slice 4.10 | 4 | partial |
@@ -92,15 +92,15 @@ Each requirement in the SRS (`docs/source/SRS.pdf`), and each build invariant, i
 
 | ID | Area | Module | Test (planned) | Phase | Status |
 |---|---|---|---|---|---|
-| SEC-01 | Authentication: Supabase JWT checked server-side on every protected request | `auth/jwt.py` | `tests/api/test_auth.py::test_expired_or_forged_token_rejected` | 4 | planned |
-| SEC-02 | Authorization: role and ownership checks on every endpoint and object; RLS as a second layer | `auth/`, `api/`, migrations | `tests/api/test_authz.py::test_tc02_*`, `tests/integration/test_rls.py` | 4 | planned |
+| SEC-01 | Authentication: Supabase JWT checked server-side on every protected request | `auth/tokens.py`, `auth/signed_in.py` | `tests/unit/auth/test_tokens.py::test_expired_or_forged_token_rejected`, `tests/integration/test_accounts_api.py::test_nobody_gets_in_without_a_valid_token` | 4 | done, not tried on a real Supabase project |
+| SEC-02 | Authorization: role and ownership checks on every endpoint and object; RLS as a second layer | `auth/`, `api/`, migrations | Database: `tests/integration/test_rls.py` (all). Roles: `tests/integration/test_accounts_api.py::test_only_administrators_change_roles`. Each endpoint in slices 4.10 and 4.11 | 4 | partial |
 | SEC-03 | Uploads: allow-list, signature and size checks, safe names, zip-bomb and path-traversal limits | `intake/validate.py`, `intake/archive.py` | `tests/unit/intake/test_validate.py::test_tc04_*` | 4 | proven |
 | SEC-04 | Private storage; access only through short-lived signed links | `intake/storage.py`, `api/local_files.py` | `tests/unit/intake/test_storage.py`, `tests/api/test_files.py::test_signed_url_expiry`, `::test_without_a_valid_link_nothing_is_found`; who may get a link in slice 4.10; a real Supabase project later | 4 | partial |
 | SEC-05 | Secrets only on the server; never in frontend code, logs or repositories | `config.py`, logging, `frontend/` | `tests/unit/test_config.py` (key hidden, sanitised load), `tests/unit/evaluation/test_adapters.py::test_error_detail_never_echoes_the_response_body`, `tests/unit/test_worker_entry.py` (database password and error text hidden); frontend bundle scan in Phase 5 | 2, 3, 5 | partial |
 | SEC-06 | Input validation: Pydantic, parameterized queries, output encoding | `api/` | `tests/api/test_errors.py::test_each_wrong_field_is_named_without_repeating_its_value`, `::test_a_request_that_is_too_large_is_refused`; each endpoint in slices 4.9 to 4.11; `frontend/` escaping test in Phase 5 | 4, 5 | partial |
 | SEC-07 | Rate limits on login, upload and the evaluation trigger | `api/ratelimit.py` | `tests/api/test_ratelimit.py`; used by the endpoints in slices 4.9 to 4.11 | 4 | partial |
 | SEC-08 | HTTPS everywhere; secure cookie and header settings | `api/shield.py`, `api/main.py`, hosting config | `tests/api/test_security_headers.py`; HTTPS itself comes from the host in Phase 8 | 4, 8 | partial |
-| SEC-09 | Security-relevant events recorded in the audit log | `audit/` | Evaluation events: `tests/integration/test_worker.py::test_the_audit_chain_tells_the_whole_story`; sign-in, role and configuration events in Phase 4 | 3, 4 | partial |
+| SEC-09 | Security-relevant events recorded in the audit log | `audit/` | Evaluation events: `tests/integration/test_worker.py::test_the_audit_chain_tells_the_whole_story`; sign-in and role events: `tests/integration/test_accounts_api.py::test_signing_in_is_recorded_and_updates_the_address`, `::test_an_administrator_grants_and_takes_away_roles`; configuration events in slice 4.11 | 3, 4 | partial |
 | SEC-10 | Raw submission text deleted 180 days after release; scores and audit kept | `db/retention.py`, `scripts/retention.py` | `tests/integration/test_retention.py`; the daily script, which also deletes the stored files, in Phase 8 | 4, 8 | partial |
 | SEC-11 | Prompt injection: seven defence layers; any flag forces review | `guard/`, `evaluation/prompts.py`, `verification/decide.py` | `tests/unit/evaluation/test_prompts.py`, `tests/unit/guard/test_injection.py`, `tests/unit/guard/test_cleaning.py`, `tests/unit/package/test_builder.py::test_an_injection_is_flagged_wherever_it_hides`, `tests/unit/evaluation/test_orchestrator.py::test_tc19_*` | 2, 4 | proven |
 | SEC-12 | Untrusted student code never runs | `intake/` | `tests/security/test_no_code_execution.py` | 4 | planned |
@@ -110,8 +110,8 @@ Each requirement in the SRS (`docs/source/SRS.pdf`), and each build invariant, i
 
 | TC | Scenario (short) | Expected | Req. | Test (planned) | Phase | Status |
 |---|---|---|---|---|---|---|
-| TC-01 | Public registration asks for Administrator | Account is Student | FR-01 | `tests/api/test_auth.py::test_tc01_public_signup_is_student` | 4 | planned |
-| TC-02 | Student calls an organizer endpoint or opens another team's submission | 403, nothing changed | SEC-02 | `tests/api/test_authz.py::test_tc02_*` | 4 | planned |
+| TC-01 | Public registration asks for Administrator | Account is Student | FR-01 | `tests/integration/test_accounts_api.py::test_tc01_public_signup_is_student` | 4 | done |
+| TC-02 | Student calls an organizer endpoint or opens another team's submission | 403, nothing changed | SEC-02 | `tests/integration/test_rls.py::test_tc02_a_student_sees_only_the_own_team`, `::test_each_role_can_take_only_its_own_steps`; the endpoints in slice 4.10 | 4 | partial |
 | TC-03 | Submission after the deadline; second team for the same student | Both rejected | FR-04 | `tests/api/test_submissions.py::test_tc03_*` | 4 | planned |
 | TC-04 | Executable renamed to .pdf; zip with a `../` path | Rejected | FR-05 | `tests/unit/intake/test_validate.py::test_tc04_*` | 4 | proven |
 | TC-05 | Empty, encrypted or corrupt file as the only evidence | UNSUPPORTED, no AI score, review | FR-05 | `tests/integration/test_preparation.py::test_tc05_a_submission_without_readable_evidence_gets_no_score`, `tests/unit/intake/test_extract.py::test_tc05_*`, `tests/unit/evaluation/test_routing.py::test_unsupported_submission_never_gets_a_score` | 1, 4 | proven |
@@ -165,7 +165,7 @@ Each requirement in the SRS (`docs/source/SRS.pdf`), and each build invariant, i
 
 | UC | Use case | Actor | API (phase 4) | Screen (phase 5) | Status |
 |---|---|---|---|---|---|
-| UC-01 | Register and log in | All | `auth/` | Login, registration | planned |
+| UC-01 | Register and log in | All | `auth/`, `api/accounts.py` | Login, registration | API done |
 | UC-02 | Browse hackathons | Student | `api/student/hackathons.py` | Student hackathon list | planned |
 | UC-03 | Submit project and documents | Student | `api/student/submissions.py` | Submission form with upload and consent notice | planned |
 | UC-04 | View status, score and feedback | Student | `api/student/results.py` | Student dashboard | planned |
@@ -176,7 +176,7 @@ Each requirement in the SRS (`docs/source/SRS.pdf`), and each build invariant, i
 | UC-09 | Review a flagged evaluation | Judge | `api/judge/queue.py` | Judge queue | planned |
 | UC-10 | Compare AI evaluations and evidence | Judge | `api/judge/review.py` | Side-by-side comparison | planned |
 | UC-11 | Finalize a score with a justification | Judge | `review/finalize.py` | Justification form | planned |
-| UC-12 | Manage users and roles | Administrator | `api/admin/users.py` | Admin users | planned |
+| UC-12 | Manage users and roles | Administrator | `api/accounts.py` | Admin users | API done |
 | UC-13 | Manage configuration | Administrator | `api/admin/config.py` | Admin configuration | planned |
 | UC-14 | Monitor audit records | Administrator | `scripts/audit_check.py`, `api/admin/audit.py` | Audit viewer and chain check | partial (command-line check proven; viewer in Phases 4 and 5) |
 | UC-15 | Run the dual AI evaluation | System | `worker/`, `evaluation/` | none (status only) | proven with scripted evaluators (a live run needs the gateway key) |

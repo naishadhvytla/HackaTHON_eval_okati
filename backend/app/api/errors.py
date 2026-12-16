@@ -29,6 +29,7 @@ class ErrorCode(StrEnum):
     BAD_REQUEST = "BAD_REQUEST"
     NOT_SIGNED_IN = "NOT_SIGNED_IN"
     FORBIDDEN = "FORBIDDEN"
+    NOT_REGISTERED = "NOT_REGISTERED"  # signed in, but without an account here
     NOT_FOUND = "NOT_FOUND"
     CONFLICT = "CONFLICT"
     TOO_LARGE = "TOO_LARGE"
@@ -41,6 +42,7 @@ class ErrorCode(StrEnum):
 _STATUS: Final = {
     ErrorCode.BAD_REQUEST: 400,
     ErrorCode.NOT_SIGNED_IN: 401,
+    ErrorCode.NOT_REGISTERED: 403,
     ErrorCode.FORBIDDEN: 403,
     ErrorCode.NOT_FOUND: 404,
     ErrorCode.CONFLICT: 409,
@@ -51,11 +53,13 @@ _STATUS: Final = {
     ErrorCode.UNAVAILABLE: 503,
 }
 _MAX_DIGITS: Final = 15
+# The last one of a status wins: a plain 403 is FORBIDDEN.
 _CODES: Final = {status: code for code, status in _STATUS.items()}
 _MESSAGES: Final = {
     ErrorCode.BAD_REQUEST: "This request is not possible.",
     ErrorCode.NOT_SIGNED_IN: "Please sign in.",
     ErrorCode.FORBIDDEN: "You do not have access to this.",
+    ErrorCode.NOT_REGISTERED: "Please complete your registration first.",
     ErrorCode.NOT_FOUND: "This does not exist, or you do not have access to it.",
     ErrorCode.CONFLICT: "This is not possible any more, or not yet.",
     ErrorCode.TOO_LARGE: "The request is too large.",

@@ -11,6 +11,7 @@ database can never be wiped by setting it. Without Postgres the tests fail, not 
 
 import asyncio
 import os
+import secrets
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -21,10 +22,12 @@ from sqlalchemy import URL, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from alembic import command
+from app.db.models import APP_ROLE
 
 BACKEND = Path(__file__).resolve().parents[2]
 TEST_DATABASE = "dual_lens_test"
 TEMPLATE_DATABASE = "dual_lens_test_template"
+LOGIN = "dual_lens_test_login"
 
 
 def _url(database: str) -> URL:
@@ -105,3 +108,22 @@ async def engine(migrated: URL) -> AsyncIterator[AsyncEngine]:
     database = create_async_engine(migrated)
     yield database
     await database.dispose()
+
+
+@pytest.fixture
+async def app_engine(engine: AsyncEngine, migrated: URL) -> AsyncIterator[AsyncEngine]:
+    """A login that has only the application role, created the way a deployment creates it."""
+    password = secrets.token_hex(16)
+    await _run(engine, f"CREATE ROLE {LOGIN} LOGIN PASSWORD '{password}' IN ROLE {APP_ROLE}")
+    limited = create_async_engine(migrated.set(username=LOGIN, password=password))
+    try:
+        yield limited
+    finally:
+        await limited.dispose()
+        await _run(engine, f"REASSIGN OWNED BY {LOGIN} TO CURRENT_USER")
+        await _run(engine, f"DROP ROLE {LOGIN}")
+
+
+async def _run(engine: AsyncEngine, sql: str) -> None:
+    async with engine.begin() as connection:
+        await connection.execute(text(sql))

@@ -313,3 +313,11 @@ async def test_the_start_of_the_server_passes_through() -> None:
         "lifespan.startup.complete",
         "lifespan.shutdown.complete",
     ]
+
+
+def test_the_types_say_what_needs_signing_in_and_what_registering_answers(app: FastAPI) -> None:
+    schema = app.openapi()
+    assert "HTTPBearer" in schema["components"]["securitySchemes"]
+    assert schema["paths"]["/account"]["get"]["security"] == [{"HTTPBearer": []}]
+    assert {"200", "201"} <= set(schema["paths"]["/account"]["post"]["responses"])
+    assert "security" not in schema["paths"]["/health"]["get"]

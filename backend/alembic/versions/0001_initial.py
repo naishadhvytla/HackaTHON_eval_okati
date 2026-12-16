@@ -16,7 +16,9 @@ hand-written:
 - A job uses the approved rubric of its hackathon and one package, which is set once (BR-09).
 - A submission and its files cannot change once it is submitted (FR-04). 180 days after release,
   or after the deadline if it is never released, its text can be deleted and nothing else (SEC-10).
-- Row-level security is on everywhere and Supabase's API roles have no access.
+- Row-level security is on everywhere and Supabase's API roles have no access. The API names the
+  person it works for (``app.person``), and then sees and changes only what that person may (SEC-02).
+  Without a person, as in the worker, the application sees everything.
 - The application connects as a member of ``dual_lens_app``. That role does not own the tables, so
   it can neither disable a trigger nor change history. The owner still could, and the hash chain
   is what exposes that (TC-26).
@@ -335,7 +337,8 @@ $$;
 # The lock key and the genesis hash equal AUDIT_LOCK_KEY and GENESIS_HASH in app.audit (a test
 # compares them). The application takes the same lock first, so this never waits twice.
 GUARD_AUDIT_CHAIN = """
-CREATE FUNCTION guard_audit_chain() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+CREATE FUNCTION guard_audit_chain() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
     head record;
 BEGIN
@@ -391,6 +394,263 @@ $$;
 """
 
 
+def _asks(name: str, parameter: str, condition: str) -> str:
+    """A question about the current person. The parameter is named as no column is: Postgres would
+    silently prefer the column.
+    """
+    return f"""
+CREATE FUNCTION {name}({parameter}) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT {condition} $$;
+"""
+
+
+def _lists(name: str, query: str) -> str:
+    """The IDs of all rows of one kind that the current person has to do with.
+
+    A policy asks for the whole list, so Postgres works it out once for each query. Asking about
+    every single row took half a minute with 3,000 submissions. SECURITY DEFINER, because the list
+    depends on rows that the person cannot see.
+    """
+    return f"""
+CREATE FUNCTION {name}() RETURNS SETOF uuid
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ {query} $$;
+"""
+
+
+CURRENT_PERSON = """
+CREATE FUNCTION current_person() RETURNS uuid LANGUAGE sql STABLE SET search_path = '' AS $$
+    SELECT nullif(current_setting('app.person', true), '')::uuid
+$$;
+"""
+# The order matters: each one uses only those before it.
+RULES = {
+    "holds": _asks(
+        "holds",
+        "asked_role text",
+        "EXISTS (SELECT FROM public.user_roles "
+        "WHERE user_id = public.current_person() AND role = asked_role)",
+    ),
+    "sees_all": _asks(
+        "sees_all", "", "public.current_person() IS NULL OR public.holds('ADMINISTRATOR')"
+    ),
+    "my_teams": _lists(
+        "my_teams",
+        "SELECT team_id FROM public.team_members WHERE user_id = public.current_person()",
+    ),
+    "my_hackathons": _lists(
+        "my_hackathons",
+        "SELECT id FROM public.hackathons "
+        "WHERE owner_id = public.current_person() AND public.holds('ORGANIZER')",
+    ),
+    "my_review_jobs": _lists(
+        "my_review_jobs",
+        "SELECT job_id FROM public.review_assignments "
+        "WHERE judge_id = public.current_person() AND public.holds('JUDGE')",
+    ),
+    "my_reviews": _lists(
+        "my_reviews",
+        "SELECT submission_id FROM public.evaluation_jobs "
+        "WHERE id IN (SELECT public.my_review_jobs())",
+    ),
+    "my_submissions": _lists(
+        "my_submissions",
+        "SELECT id FROM public.submissions WHERE team_id IN (SELECT public.my_teams())",
+    ),
+    "managed_submissions": _lists(
+        "managed_submissions",
+        "SELECT id FROM public.submissions WHERE hackathon_id IN (SELECT public.my_hackathons())",
+    ),
+    "managed_jobs": _lists(
+        "managed_jobs",
+        "SELECT id FROM public.evaluation_jobs "
+        "WHERE submission_id IN (SELECT public.managed_submissions())",
+    ),
+    "managed_rubrics": _lists(
+        "managed_rubrics",
+        "SELECT id FROM public.rubrics WHERE hackathon_id IN (SELECT public.my_hackathons())",
+    ),
+    "reviewed_submissions": _lists(
+        "reviewed_submissions",
+        "SELECT public.managed_submissions() UNION SELECT public.my_reviews()",
+    ),
+    "visible_results": _lists(
+        "visible_results",
+        "SELECT public.reviewed_submissions() UNION SELECT id FROM public.submissions "
+        "WHERE state = 'RELEASED' AND team_id IN (SELECT public.my_teams())",
+    ),
+    "visible_jobs": _lists(
+        "visible_jobs",
+        "SELECT id FROM public.evaluation_jobs "
+        "WHERE submission_id IN (SELECT public.visible_results())",
+    ),
+    "visible_evaluations": _lists(
+        "visible_evaluations",
+        "SELECT id FROM public.evaluations WHERE job_id IN (SELECT public.visible_jobs())",
+    ),
+    "visible_scores": _lists(
+        "visible_scores",
+        "SELECT id FROM public.criterion_scores "
+        "WHERE evaluation_id IN (SELECT public.visible_evaluations())",
+    ),
+    "visible_rubrics": _lists(
+        "visible_rubrics",
+        "SELECT id FROM public.rubrics WHERE state <> 'DRAFT' UNION SELECT public.managed_rubrics()",
+    ),
+    # Oneself, the own team, and for an organizer the own teams and all judges.
+    "visible_people": _lists(
+        "visible_people",
+        "SELECT public.current_person() UNION SELECT user_id FROM public.team_members "
+        "WHERE team_id IN (SELECT public.my_teams()) "
+        "OR hackathon_id IN (SELECT public.my_hackathons()) "
+        "UNION SELECT user_id FROM public.user_roles "
+        "WHERE role = 'JUDGE' AND public.holds('ORGANIZER')",
+    ),
+}
+# Adding to the log needs its last row, which people may not read.
+AUDIT_HEAD = """
+CREATE FUNCTION audit_head() RETURNS TABLE (last_sequence bigint, last_hash text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+    SELECT sequence, row_hash FROM public.audit_logs ORDER BY sequence DESC LIMIT 1
+$$;
+"""
+
+# Who may take which step. The state machine alone would let a team release its own result.
+GUARD_SUBMISSION_BY_PERSON = """
+CREATE FUNCTION guard_submission_by_person() RETURNS trigger
+LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+    is_allowed boolean := false;
+BEGIN
+    IF public.current_person() IS NULL THEN
+        RETURN COALESCE(NEW, OLD);
+    END IF;
+    IF OLD.state = 'DRAFT' THEN
+        is_allowed := OLD.team_id IN (SELECT public.my_teams());  -- a draft can only be submitted
+    ELSIF TG_OP = 'UPDATE' AND (
+        (OLD.state = 'SUBMITTED' AND NEW.state = 'UNDER_EVALUATION')
+        OR (OLD.state <> 'RELEASED' AND NEW.state = 'RELEASED'))
+    THEN
+        is_allowed := public.holds('ADMINISTRATOR')
+            OR OLD.hackathon_id IN (SELECT public.my_hackathons());
+    ELSIF TG_OP = 'UPDATE' AND OLD.state = 'PENDING_HUMAN_REVIEW' AND NEW.state = 'FINALIZED' THEN
+        is_allowed := OLD.id IN (SELECT public.my_reviews());
+    END IF;
+    IF is_allowed THEN
+        RETURN COALESCE(NEW, OLD);
+    END IF;
+    RAISE EXCEPTION 'this person may not change submission % this way', OLD.id
+        USING ERRCODE = 'insufficient_privilege';
+END
+$$;
+"""
+# An organizer starts a job and a judge finishes it. Everything else is the worker's.
+GUARD_JOB_BY_PERSON = """
+CREATE FUNCTION guard_job_by_person() RETURNS trigger
+LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+    may_change text[] := ARRAY['state', 'updated_at'];
+BEGIN
+    IF public.current_person() IS NULL THEN
+        RETURN NEW;
+    ELSIF TG_OP = 'INSERT' THEN
+        IF NEW.package_id IS NULL AND NEW.issues = '[]' AND NEW.cost = 0 AND NEW.recoveries = 0
+            AND NEW.postponements = 0 AND NEW.not_before IS NULL AND NEW.locked_by IS NULL
+        THEN
+            RETURN NEW;
+        END IF;
+    ELSIF OLD.state = 'SENT_FOR_REVIEW' AND NEW.state = 'FINALIZED'
+        AND OLD.id IN (SELECT public.my_review_jobs())
+        AND to_jsonb(NEW) - may_change = to_jsonb(OLD) - may_change
+    THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'this person may not change job % this way', NEW.id
+        USING ERRCODE = 'insufficient_privilege';
+END
+$$;
+"""
+
+ME = "public.current_person()"
+
+
+def _in(column: str, *lists: str) -> str:
+    return " OR ".join(f"{column} IN (SELECT public.{name}())" for name in lists)
+
+
+# For each table: the rows a person sees, may add, and may change or delete (the same as adding if
+# it is left out). ``sees_all`` is added to each. They look at the row's own columns, because a new
+# row is not yet in any list. A table that is missing here cannot be reached for a person.
+PERSONAL: dict[str, tuple[str, ...]] = {
+    "users": (_in("id", "visible_people"), f"id = {ME}"),
+    "user_profiles": (_in("user_id", "visible_people"), f"user_id = {ME}"),
+    # Registering adds the own role Student. Everything else is for administrators.
+    "user_roles": (
+        _in("user_id", "visible_people"),
+        f"user_id = {ME} AND role = 'STUDENT' AND granted_by IS NULL",
+        "false",
+    ),
+    "hackathons": (
+        f"state <> 'DRAFT' OR owner_id = {ME}",
+        f"owner_id = {ME} AND public.holds('ORGANIZER')",
+    ),
+    "teams": (
+        f"created_by = {ME} OR {_in('id', 'my_teams')} OR {_in('hackathon_id', 'my_hackathons')}",
+        f"created_by = {ME} AND EXISTS (SELECT FROM public.hackathons h "
+        "WHERE h.id = hackathon_id AND h.state = 'PUBLISHED')",
+        f"created_by = {ME} OR {_in('hackathon_id', 'my_hackathons')}",
+    ),
+    # Others join with the code of the team, which needs a step of its own (slice 4.10).
+    "team_members": (
+        f"user_id = {ME} OR {_in('team_id', 'my_teams')} OR {_in('hackathon_id', 'my_hackathons')}",
+        f"user_id = {ME} AND EXISTS (SELECT FROM public.teams t "
+        f"WHERE t.id = team_id AND t.created_by = {ME})",
+        f"user_id = {ME} OR {_in('hackathon_id', 'my_hackathons')}",
+    ),
+    "rubrics": (
+        f"state <> 'DRAFT' OR {_in('hackathon_id', 'my_hackathons')}",
+        _in("hackathon_id", "my_hackathons"),
+    ),
+    "rubric_criteria": (_in("rubric_id", "visible_rubrics"), _in("rubric_id", "managed_rubrics")),
+    "submissions": (
+        f"{_in('team_id', 'my_teams')} OR {_in('hackathon_id', 'my_hackathons')} "
+        f"OR {_in('id', 'my_reviews')}",
+        _in("team_id", "my_teams"),
+        f"{_in('team_id', 'my_teams')} OR {_in('hackathon_id', 'my_hackathons')} "
+        f"OR {_in('id', 'my_reviews')}",
+    ),
+    "submission_files": (
+        _in("submission_id", "my_submissions", "reviewed_submissions"),
+        _in("submission_id", "my_submissions"),
+    ),
+    "evaluation_packages": (_in("submission_id", "reviewed_submissions"), "false"),
+    "evaluation_jobs": (
+        _in("submission_id", "visible_results"),
+        _in("submission_id", "managed_submissions"),
+        _in("submission_id", "reviewed_submissions"),
+    ),
+    "evaluations": (_in("job_id", "visible_jobs"), "false"),
+    "criterion_scores": (_in("evaluation_id", "visible_evaluations"), "false"),
+    "evidence_references": (_in("criterion_score_id", "visible_scores"), "false"),
+    "verification_results": (_in("job_id", "visible_jobs"), "false"),
+    "manual_reviews": (
+        _in("job_id", "visible_jobs"),
+        f"judge_id = {ME} AND {_in('job_id', 'my_review_jobs')}",
+    ),
+    "review_assignments": (
+        f"judge_id = {ME} OR {_in('job_id', 'managed_jobs')}",
+        _in("job_id", "managed_jobs"),
+    ),
+    "corrections": (
+        _in("submission_id", "visible_results"),
+        f"corrected_by = {ME} AND {_in('submission_id', 'managed_submissions')}",
+    ),
+    "spot_checks": (_in("job_id", "managed_jobs"), _in("job_id", "managed_jobs")),
+    "notification_outbox": ("false", _in("recipient_id", "visible_people"), "false"),
+    "audit_logs": ("false", "true"),
+    "benchmark_runs": ("false", "false"),
+    "config_changes": ("false", "false"),
+}
+
 FUNCTIONS = {
     "forbid_change": FORBID_CHANGE,
     "guard_state": GUARD_STATE,
@@ -402,6 +662,11 @@ FUNCTIONS = {
     "guard_package": GUARD_PACKAGE,
     "guard_job": GUARD_JOB,
     "guard_audit_chain": GUARD_AUDIT_CHAIN,
+    "audit_head": AUDIT_HEAD,
+    "current_person": CURRENT_PERSON,
+    **RULES,
+    "guard_submission_by_person": GUARD_SUBMISSION_BY_PERSON,
+    "guard_job_by_person": GUARD_JOB_BY_PERSON,
 }
 
 
@@ -453,7 +718,35 @@ def _create_triggers() -> None:
         "rubric_criteria",
         "guard_rubric_criteria",
     )
+    # Names that come first: who asks is checked before what is asked.
+    _trigger(
+        "submissions_by_person",
+        "BEFORE UPDATE OR DELETE",
+        "submissions",
+        "guard_submission_by_person",
+    )
+    _trigger(
+        "evaluation_jobs_by_person",
+        "BEFORE INSERT OR UPDATE",
+        "evaluation_jobs",
+        "guard_job_by_person",
+    )
     _trigger("audit_logs_continue_chain", "BEFORE INSERT", "audit_logs", "guard_audit_chain")
+
+
+def _personal_policies(table: str) -> None:
+    sees, adds, *rest = PERSONAL[table]
+    sees, adds, changes = (
+        f"(SELECT public.sees_all()) OR ({rule})" for rule in (sees, adds, *(rest or [adds]))
+    )
+    for action, rule in (
+        ("SELECT", f"USING ({sees})"),
+        ("INSERT", f"WITH CHECK ({adds})"),
+        ("UPDATE", f"USING ({changes}) WITH CHECK ({changes})"),
+        ("DELETE", f"USING ({changes})"),
+    ):
+        name = f"{table}_{action.lower()}"
+        op.execute(f"CREATE POLICY {name} ON {table} FOR {action} TO dual_lens_app {rule}")
 
 
 def _set_access() -> None:
@@ -461,18 +754,20 @@ def _set_access() -> None:
     op.execute("GRANT USAGE ON SCHEMA public TO dual_lens_app")
     op.execute("ALTER TABLE alembic_version ENABLE ROW LEVEL SECURITY")
     for table in (*APPEND_ONLY, *MUTABLE):
-        rights = "SELECT, INSERT" if table in APPEND_ONLY else "SELECT, INSERT, UPDATE, DELETE"
+        rights = "SELECT, INSERT"
+        if table in MUTABLE:
+            # Moving a membership would be a way into any team without its code.
+            rights += ", DELETE" if table == "team_members" else ", UPDATE, DELETE"
         op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
         op.execute(f"GRANT {rights} ON {table} TO dual_lens_app")
-        op.execute(
-            f"CREATE POLICY {table}_app ON {table} TO dual_lens_app USING (true) WITH CHECK (true)"
-        )
+        _personal_policies(table)
     # Its trigger allows one change only: deleting the text when it is due.
     op.execute("GRANT UPDATE (package_json) ON evaluation_packages TO dual_lens_app")
     # Postgres lets everyone call a new function, and Supabase offers it over its API.
     for function in FUNCTIONS:
         op.execute(f"REVOKE ALL ON FUNCTION {function} FROM PUBLIC")
-    op.execute("GRANT EXECUTE ON FUNCTION submission_text_is_due TO dual_lens_app")
+    for function in ("submission_text_is_due", "audit_head", "current_person", *RULES):
+        op.execute(f"GRANT EXECUTE ON FUNCTION {function} TO dual_lens_app")
     op.execute(CLOSE_PUBLIC_API)
 
 

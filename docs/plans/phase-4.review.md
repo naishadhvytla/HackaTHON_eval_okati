@@ -147,3 +147,41 @@ Four reviewers read the change on 16 Dec 2026, before it was committed: `silent-
 
 - Supabase Storage was built from its published API and source code, and tested with made-up answers. It needs a run against a real project.
 - No email has been sent through a real mail server.
+
+## Slice 4.9: sign-in and roles
+
+`security-reviewer`, `fastapi-reviewer` and `database-reviewer` read the change on 16 Dec 2026, before it was committed. Nothing was critical. The database review found six serious faults in the personal rules, so these were rebuilt. No page used them yet. Protections were then broken on purpose, one at a time. Of 34, the tests caught 26 at first. One of the other eight was a faulty experiment, one protection was not needed and was removed, and six got a test. All 33 that are left are caught. The last full run: 1,535 tests passed, with complete coverage.
+
+### Fixed
+
+| Found by | Severity | Finding | Fix |
+|---|---|---|---|
+| database | high | A team could release its own result, because the rules looked only at whose row it is. | Each step is tied to a role (DEC-96). A test tries every step as every kind of person. |
+| database | high | Anyone could join any team without its code. | Only the person who made a team can add themselves. Joining by code gets a step of its own in slice 4.10. |
+| own check | high | A membership could be moved to another team. | The application cannot change memberships, only add and delete them. |
+| database | high | Students could read the audit log, which has score differences before the release. | Administrators only. Everyone can still add to it. |
+| database | high | New rows could not be added if the program asked for their ID. | The rules look at the new row itself. |
+| database | high | With 3,000 submissions, a list took up to 47 s. | What a person may see is worked out once for each query. The same list now takes 0.01 s. |
+| security | medium | The script for the first administrator chose the person by address only. | It shows who that is and wants the ID. |
+| security | medium | One person could fill the audit log by saving the profile again and again. | 20 changes a minute, and saving the same values is not recorded. |
+| FastAPI | medium | If the first caller left while the keys were being read, nobody could sign in for 30 s. | Only a finished try counts. |
+| security, FastAPI | medium | While the keys were read again, everyone waited. | Only those whose key is not known yet wait. |
+| FastAPI | medium | The test for "many callers ask once" could not fail. | The made-up key server now takes time to answer. |
+| full test run | medium | Registering twice at the same moment could answer that the address belongs to someone else. | The account itself now decides whose address it is. The test repeats this for 60 people. |
+| database | medium | Anyone could queue an email to anyone. An organizer could change the cost and the lock of a job. | Only to people one works with. Only the worker changes these. |
+| FastAPI | low | A name such as `की` was refused. | Vowel signs count as letters. |
+
+### Accepted, with reasons
+
+- **Someone who registers with an address that is already in use** is told so. They must own that address, because Supabase confirms it first.
+- **An old address stays taken** until its owner signs in again.
+- **A judge can also be a student.** Slice 4.11 must refuse to give a judge the work of their own team.
+- **Someone who can send their own SQL** can name another person. The API never does this.
+
+### For slice 4.10
+
+- A student sees no team before joining it and cannot lock the row of a hackathon. Joining by code and checking the deadline need their own step.
+
+### Not checked yet
+
+- Signing in with a real Supabase project.

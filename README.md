@@ -80,7 +80,19 @@ Tests and demo mode use recorded evaluator outputs, so they need no API key.
    cd backend; uv run python -m app.api
    ```
 
-7. **Check the audit log.** Keep the anchor it prints somewhere else, and pass it to a later check with `--anchor`.
+7. **Let people sign in.** In the Supabase project, switch to asymmetric JWT signing keys and keep "Confirm email" on. Put the project's address in `SUPABASE_URL`.
+
+8. **Make the first administrator.** The person registers on the web page first. The first command shows who it is and their ID. Check it with them, then run the second one.
+
+   ```powershell
+   cd backend; uv run python -m scripts.bootstrap_admin person@example.org
+   ```
+
+   ```powershell
+   cd backend; uv run python -m scripts.bootstrap_admin person@example.org THE_ID
+   ```
+
+9. **Check the audit log.** Keep the anchor it prints somewhere else, and pass it to a later check with `--anchor`.
 
    ```powershell
    cd backend; uv run python -m scripts.audit_check

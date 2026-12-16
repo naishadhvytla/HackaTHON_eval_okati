@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
 from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 
-from app.api import health
+from app.api import accounts, health
 from app.api.errors import ErrorResponse, handle_errors, refuse_too_large
 from app.api.local_files import local_files
 from app.api.services import Services
@@ -46,6 +46,8 @@ def create_app(settings: Settings, services: Services) -> FastAPI:
     app.state.services = services
     handle_errors(app)
     app.include_router(health.router)
+    app.include_router(accounts.router)
+    app.include_router(accounts.admin_router)
     if isinstance(services.storage, LocalStorage):
         app.include_router(local_files(services.storage))
     # The last one added is the outermost. The size limit needs the shield around it, and our web

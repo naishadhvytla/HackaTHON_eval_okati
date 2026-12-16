@@ -43,15 +43,11 @@ async def append_audit(  # noqa: PLR0913 - one argument per audit field
         msg = "append_audit must run inside the scoring action's transaction"
         raise RuntimeError(msg)
     await connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": AUDIT_LOCK_KEY})
-    head = (
-        await connection.execute(
-            select(audit_logs.c.sequence, audit_logs.c.row_hash)
-            .order_by(audit_logs.c.sequence.desc())
-            .limit(1)
-        )
-    ).first()
-    sequence = 1 if head is None else head.sequence + 1
-    previous = GENESIS_HASH if head is None else head.row_hash
+    # People may add to the log without being able to read it, so a function gives the last row.
+    found = await connection.execute(text("SELECT last_sequence, last_hash FROM audit_head()"))
+    head = found.first()
+    sequence = 1 if head is None else head.last_sequence + 1
+    previous = GENESIS_HASH if head is None else head.last_hash
     event = AuditEvent(
         sequence=sequence,
         occurred_at=occurred_at,

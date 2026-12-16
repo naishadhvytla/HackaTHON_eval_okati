@@ -14,6 +14,7 @@ from app.api.main import create_app
 from app.api.services import Services
 from app.config import Settings
 from app.intake.storage import LocalStorage
+from tests.support.auth import KeyServer, verifier
 
 ORIGIN = "https://duallens.example"
 
@@ -42,10 +43,18 @@ def unreachable_engine() -> AsyncEngine:
 
 
 def application(
-    *, engine: AsyncEngine | None = None, root: Path | None = None, **values: Any
+    *,
+    engine: AsyncEngine | None = None,
+    root: Path | None = None,
+    has_supabase: bool = True,
+    keys: KeyServer | None = None,
+    **values: Any,
 ) -> FastAPI:
+    """Without Supabase nobody can sign in. ``keys`` is where its keys come from."""
     services = Services(
-        engine=engine or unreachable_engine(), storage=LocalStorage(root or Path("nowhere"))
+        engine=engine or unreachable_engine(),
+        storage=LocalStorage(root or Path("nowhere")),
+        tokens=verifier(keys) if has_supabase else None,
     )
     return create_app(settings(**values), services)
 

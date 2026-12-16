@@ -1,38 +1,20 @@
 """The application logging in as a member of ``dual_lens_app``, as it must in production (DEC-63)."""
 
-import secrets
-from collections.abc import AsyncIterator
 from decimal import Decimal
 
 import pytest
 from pydantic import SecretStr
 from sqlalchemy import URL
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.config import Settings
 from app.db.engine import build_engine, role_problem
-from app.db.models import APP_ROLE
 from app.review.spot_check_store import draw_spot_check
 from tests.support.builders import A82, B85, raw_output
 from tests.support.worker import NOW, at, change, config, outcome, ready, rows
 from worker.runner import process_next
 
 pytestmark = pytest.mark.integration
-LOGIN = "dual_lens_test_login"
-
-
-@pytest.fixture
-async def app_engine(engine: AsyncEngine, migrated: URL) -> AsyncIterator[AsyncEngine]:
-    """A login that has only the application role, created the way a deployment creates it."""
-    password = secrets.token_hex(16)
-    await change(engine, f"CREATE ROLE {LOGIN} LOGIN PASSWORD '{password}' IN ROLE {APP_ROLE}")
-    limited = create_async_engine(migrated.set(username=LOGIN, password=password))
-    try:
-        yield limited
-    finally:
-        await limited.dispose()
-        await change(engine, f"REASSIGN OWNED BY {LOGIN} TO CURRENT_USER")
-        await change(engine, f"DROP ROLE {LOGIN}")
 
 
 async def test_the_application_role_is_enough_for_the_whole_job(app_engine: AsyncEngine) -> None:
@@ -58,7 +40,7 @@ async def test_only_the_limited_login_passes_the_role_check(
     assert (
         await role_problem(engine) == "the database login is a superuser or bypasses row security"
     )
-    await change(engine, f"ALTER TABLE benchmark_runs OWNER TO {LOGIN}")
+    await change(engine, f"ALTER TABLE benchmark_runs OWNER TO {app_engine.url.username}")
     assert await role_problem(app_engine) == "the database login owns the tables"
 
 

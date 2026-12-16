@@ -70,6 +70,27 @@ def test_the_server_is_set_up_to_give_nothing_away(
     assert engine.disposed
 
 
+@pytest.mark.parametrize("has_supabase", [True, False])
+def test_the_start_says_if_nobody_can_sign_in(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    served: list[uvicorn.Config],
+    has_supabase: bool,
+) -> None:
+    monkeypatch.setattr(entry, "build_engine", lambda _: FakeEngine())
+    _login(monkeypatch, None)
+    supabase = {
+        "supabase_url": "https://project.supabase.example",
+        "supabase_secret_key": SecretStr("sb_secret_x"),
+    }
+    _use(monkeypatch, **(supabase if has_supabase else {"storage_dir": tmp_path}))
+    with caplog.at_level("WARNING"):
+        assert entry.main() == 0
+    assert len(served) == 1
+    assert ("nobody can sign in" in caplog.text) is not has_supabase
+
+
 @pytest.mark.parametrize(
     ("problem", "code"),
     [("the database login is a superuser", 2), (ConnectionRefusedError(PASSWORD), 1)],

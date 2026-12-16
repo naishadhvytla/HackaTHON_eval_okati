@@ -7,6 +7,7 @@ from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.api.ratelimit import RateLimiter
+from app.auth.tokens import TokenVerifier
 from app.intake.storage import FileStorage
 
 
@@ -14,6 +15,7 @@ from app.intake.storage import FileStorage
 class Services:
     engine: AsyncEngine
     storage: FileStorage
+    tokens: TokenVerifier | None = None  # without Supabase, nobody can sign in
     limiter: RateLimiter = field(default_factory=RateLimiter)
 
 

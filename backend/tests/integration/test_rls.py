@@ -1,0 +1,556 @@
+"""The database hides other people's rows, even if an endpoint forgets to ask (SEC-02, M9).
+
+Every query here asks for everything. What comes back is what the database lets this person see.
+"""
+
+import re
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.audit.store import append_audit, verify_stored_chain
+from app.db.models import Base
+from app.db.person import as_person
+from app.domain.states import SUBMISSION, JobState, StateMachine
+from tests.support.builders import A82, B85, raw_output
+from tests.support.database import Seed
+from tests.support.worker import NOW, at, change, config, ready, rows
+from worker.runner import process_next
+
+pytestmark = pytest.mark.integration
+
+RESULTS = (
+    "evaluations",
+    "criterion_scores",
+    "evidence_references",
+    "verification_results",
+    "evaluation_jobs",
+)
+J = JobState
+STORED_JOB = StateMachine(
+    "stored job",
+    JobState,
+    {
+        J.PENDING: frozenset({J.AUTO_FINALIZED, J.SENT_FOR_REVIEW}),
+        J.SENT_FOR_REVIEW: frozenset({J.FINALIZED}),
+    },
+)
+GIVE = "INSERT INTO user_roles (user_id, role) VALUES (:u, :r)"
+
+
+@dataclass(frozen=True)
+class World:
+    """One hackathon with two evaluated teams, and another hackathon with one."""
+
+    first: Seed
+    second: Seed
+    elsewhere: Seed
+    member: uuid.UUID  # of the first team
+    judge: uuid.UUID
+    administrator: uuid.UUID
+    stranger: uuid.UUID
+
+
+async def _person(engine: AsyncEngine, *roles: str) -> uuid.UUID:
+    user = uuid.uuid4()
+    await change(
+        engine, "INSERT INTO users (id, email) VALUES (:u, :e)", u=user, e=f"{user}@x.test"
+    )
+    await change(
+        engine, "INSERT INTO user_profiles (user_id, display_name) VALUES (:u, 'Someone')", u=user
+    )
+    for role in roles:
+        await change(engine, GIVE, u=user, r=role)
+    return user
+
+
+@pytest.fixture
+async def world(engine: AsyncEngine) -> World:
+    first = await ready(engine)
+    second = await ready(engine, like=first)
+    elsewhere = await ready(engine)
+    for _ in range(3):
+        await process_next(engine, config(raw_output(A82), raw_output(B85)), clock=at(NOW))
+    for seed in (first, elsewhere):
+        await change(engine, GIVE, u=seed.user, r="ORGANIZER")
+    (member,) = await rows(
+        engine, "SELECT user_id FROM team_members WHERE team_id = :t", t=first.team
+    )
+    judge = await _person(engine, "JUDGE")
+    await change(
+        engine,
+        "INSERT INTO review_assignments (job_id, judge_id, assigned_by) "
+        "SELECT id, :j, :u FROM evaluation_jobs WHERE submission_id = :s",
+        j=judge,
+        u=first.user,
+        s=first.submission,
+    )
+    administrator = await _person(engine, "ADMINISTRATOR")
+    stranger = await _person(engine, "STUDENT")
+    return World(first, second, elsewhere, member["user_id"], judge, administrator, stranger)
+
+
+async def _count(engine: AsyncEngine, person: uuid.UUID, table: str) -> int:
+    async with as_person(engine, person) as connection:
+        count = await connection.execute(text(f"SELECT count(*) FROM {table}"))
+        number: int = count.scalar_one()
+    return number
+
+
+async def _ids(engine: AsyncEngine, person: uuid.UUID, sql: str) -> set[uuid.UUID]:
+    async with as_person(engine, person) as connection:
+        return set(await connection.scalars(text(sql)))
+
+
+async def test_tc02_a_student_sees_only_the_own_team(app_engine: AsyncEngine, world: World) -> None:
+    member = world.member
+    assert await _ids(app_engine, member, "SELECT id FROM submissions") == {world.first.submission}
+    assert await _ids(app_engine, member, "SELECT id FROM teams") == {world.first.team}
+    assert await _ids(app_engine, member, "SELECT user_id FROM user_profiles") == {member}
+    for table in ("submissions", "teams", "team_members", "evaluation_packages"):
+        assert await _count(app_engine, world.stranger, table) == 0, table
+
+
+async def test_results_are_hidden_from_the_team_until_they_are_released(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    for table in RESULTS:
+        assert await _count(app_engine, world.member, table) == 0, table
+    await change(
+        engine, "UPDATE submissions SET state = 'RELEASED' WHERE id = :s", s=world.first.submission
+    )
+    for table in RESULTS:
+        assert await _count(app_engine, world.member, table) > 0, table
+    assert await _ids(app_engine, world.member, "SELECT submission_id FROM evaluation_jobs") == {
+        world.first.submission
+    }
+    assert await _count(app_engine, world.member, "evaluation_packages") == 0
+
+
+async def test_an_organizer_sees_the_own_hackathon_only(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    own, organizer = {world.first.submission, world.second.submission}, world.first.user
+    for column, table in (
+        ("id", "submissions"),
+        ("submission_id", "evaluation_jobs"),
+        ("submission_id", "evaluation_packages"),
+    ):
+        assert await _ids(app_engine, organizer, f"SELECT {column} FROM {table}") == own
+    seen = await _ids(app_engine, organizer, "SELECT user_id FROM user_profiles")
+    assert {world.judge, world.member} <= seen  # to assign reviews, and the own teams
+    assert world.stranger not in seen
+    await change(engine, "DELETE FROM user_roles WHERE role = 'ORGANIZER'")
+    assert await _count(app_engine, organizer, "submissions") == 0
+
+
+async def test_a_judge_sees_the_assigned_submission_and_not_whose_it_is(
+    app_engine: AsyncEngine, world: World
+) -> None:
+    for table in ("submissions", "evaluation_packages", "evaluation_jobs", "review_assignments"):
+        assert await _count(app_engine, world.judge, table) == 1, table
+    for table in ("teams", "team_members"):
+        assert await _count(app_engine, world.judge, table) == 0, table
+    people = await _ids(app_engine, world.judge, "SELECT user_id FROM user_profiles")
+    assert people == {world.judge}
+
+
+async def test_an_administrator_and_the_worker_see_everything(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    for table in Base.metadata.tables:
+        (everything,) = await rows(engine, f"SELECT count(*) AS n FROM {table}")
+        (worker,) = await rows(app_engine, f"SELECT count(*) AS n FROM {table}")
+        assert worker["n"] == everything["n"], table
+        assert await _count(app_engine, world.administrator, table) == everything["n"], table
+
+
+async def test_students_do_not_see_drafts(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    """FR-02(a), and a rubric that is still being written."""
+    await change(
+        engine,
+        "INSERT INTO hackathons (title, problem_statement, owner_id) VALUES ('draft', 'p', :u)",
+        u=world.first.user,
+    )
+    await change(
+        engine,
+        "INSERT INTO rubrics (hackathon_id, version) SELECT id, 'v1' FROM hackathons "
+        "WHERE title = 'draft'",
+    )
+    for person, seen in ((world.member, 2), (world.first.user, 3), (world.elsewhere.user, 2)):
+        assert await _count(app_engine, person, "hackathons") == seen
+        assert await _count(app_engine, person, "rubrics") == seen
+
+
+# ---------------------------------------------------------------- changing
+async def _changed(engine: AsyncEngine, person: uuid.UUID, sql: str, **params: object) -> int:
+    """How many rows this person could change. A refusal counts as none."""
+    try:
+        async with as_person(engine, person) as connection:
+            return (await connection.execute(text(sql), params)).rowcount
+    except DBAPIError as exc:
+        reasons = ("row-level security", "may not", "permission denied")
+        assert any(reason in str(exc) for reason in reasons)  # noqa: PT017
+        return 0
+
+
+async def test_nobody_can_give_themselves_a_role(app_engine: AsyncEngine, world: World) -> None:
+    for person in (world.member, world.first.user, world.judge):
+        for sql in (
+            "INSERT INTO user_roles (user_id, role) VALUES (:p, 'ADMINISTRATOR')",
+            "UPDATE user_roles SET role = 'ADMINISTRATOR' WHERE user_id = :p",
+            "DELETE FROM user_roles WHERE user_id = :p OR true",
+        ):
+            assert await _changed(app_engine, person, sql, p=person) == 0, sql
+    grant = "INSERT INTO user_roles (user_id, role) VALUES (:p, 'JUDGE')"
+    assert await _changed(app_engine, world.administrator, grant, p=world.stranger) == 1
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE submissions SET updated_at = now()",
+        "UPDATE teams SET name = 'x'",
+        "DELETE FROM team_members",
+        "DELETE FROM user_profiles WHERE user_id <> CAST(:p AS uuid)",
+        "UPDATE users SET email = 'x@y.z' WHERE id <> CAST(:p AS uuid)",
+        "UPDATE evaluation_jobs SET updated_at = now()",
+        "UPDATE hackathons SET title = 'x'",
+        "DELETE FROM review_assignments",
+        "INSERT INTO verification_results (job_id, decision, reasons, gap_limit) "
+        "SELECT gen_random_uuid(), 'MANUAL_REVIEW', '[]', 0.4",
+    ],
+)
+async def test_a_stranger_can_change_nothing(
+    app_engine: AsyncEngine, world: World, sql: str
+) -> None:
+    params = {"p": str(world.stranger)} if ":p" in sql else {}
+    assert await _changed(app_engine, world.stranger, sql, **params) == 0
+
+
+async def test_a_judge_cannot_assign_reviews_or_finalize_for_someone_else(
+    app_engine: AsyncEngine, world: World
+) -> None:
+    assign = (
+        "INSERT INTO review_assignments (job_id, judge_id, assigned_by) "
+        "SELECT id, CAST(:other AS uuid), CAST(:me AS uuid) FROM evaluation_jobs"
+    )
+    review = (
+        "INSERT INTO manual_reviews (job_id, judge_id, justification) "
+        "SELECT id, CAST(:other AS uuid), 'A justification that is long enough.' "
+        "FROM evaluation_jobs"
+    )
+    other, me = str(world.stranger), str(world.judge)
+    assert await _changed(app_engine, world.judge, assign, other=other, me=me) == 0
+    assert await _changed(app_engine, world.judge, review, other=other) == 0
+
+
+async def test_the_person_does_not_stay_on_the_connection(
+    app_engine: AsyncEngine, world: World
+) -> None:
+    """Connections are used again, by other requests and for other people."""
+    await _count(app_engine, world.stranger, "submissions")
+    assert len(await rows(app_engine, "SELECT id FROM submissions")) == 3
+
+
+async def test_no_rule_has_a_parameter_that_is_also_a_column(engine: AsyncEngine) -> None:
+    """Postgres would compare the column with itself, and let everyone through."""
+    clashes = await rows(
+        engine,
+        "SELECT p.proname, name FROM pg_proc p, unnest(p.proargnames) AS name "
+        "WHERE p.pronamespace = 'public'::regnamespace AND name IN ("
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public')",
+    )
+    assert clashes == []
+
+
+async def test_every_table_has_its_personal_rules(engine: AsyncEngine) -> None:
+    (row,) = await rows(
+        engine,
+        "SELECT count(*) AS n FROM (SELECT tablename FROM pg_policies WHERE schemaname = 'public' "
+        "GROUP BY tablename HAVING count(DISTINCT cmd) = 4) AS complete",
+    )
+    assert row["n"] == len(Base.metadata.tables)
+
+
+# ---------------------------------------------------------------- who may take which step
+async def _force(engine: AsyncEngine, table: str, state: str, submission: uuid.UUID) -> None:
+    key = "id" if table == "submissions" else "submission_id"
+    released = ", released_at = CASE WHEN :s = 'RELEASED' THEN now() END"
+    await change(engine, f"ALTER TABLE {table} DISABLE TRIGGER USER")
+    await change(
+        engine,
+        f"UPDATE {table} SET state = :s{released if table == 'submissions' else ''} "
+        f"WHERE {key} = :id",
+        s=state,
+        id=submission,
+    )
+    await change(engine, f"ALTER TABLE {table} ENABLE TRIGGER USER")
+
+
+SUBMISSION_STEPS = {
+    "member": {("DRAFT", "SUBMITTED")},
+    "organizer": {
+        ("SUBMITTED", "UNDER_EVALUATION"),
+        ("AUTO_FINALIZED", "RELEASED"),
+        ("FINALIZED", "RELEASED"),
+    },
+    "administrator": {
+        ("SUBMITTED", "UNDER_EVALUATION"),
+        ("AUTO_FINALIZED", "RELEASED"),
+        ("FINALIZED", "RELEASED"),
+    },
+    "judge": {("PENDING_HUMAN_REVIEW", "FINALIZED")},
+    "stranger": set(),
+}
+JOB_STEPS = {
+    "member": set(),
+    "organizer": set(),
+    "administrator": set(),
+    "judge": {("SENT_FOR_REVIEW", "FINALIZED")},
+    "stranger": set(),
+}
+
+
+@pytest.mark.parametrize(
+    ("table", "rules"),
+    [
+        ("submissions", (SUBMISSION, SUBMISSION_STEPS)),
+        ("evaluation_jobs", (STORED_JOB, JOB_STEPS)),
+    ],
+)
+async def test_each_role_can_take_only_its_own_steps(
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    world: World,
+    table: str,
+    rules: tuple[StateMachine[Any], dict[str, set[tuple[str, str]]]],
+) -> None:
+    """Otherwise a student could release the own result."""
+    machine, steps = rules
+    people = {
+        "member": world.member,
+        "organizer": world.first.user,
+        "administrator": world.administrator,
+        "judge": world.judge,
+        "stranger": world.stranger,
+    }
+    submission, taken = world.first.submission, {name: set[tuple[str, str]]() for name in people}
+    key = "id" if table == "submissions" else "submission_id"
+    for current, targets in machine.transitions.items():
+        for target in targets:
+            for name, person in people.items():
+                await _force(engine, table, current.value, submission)
+                sql = f"UPDATE {table} SET state = '{target.value}' WHERE {key} = '{submission}'"
+                if await _changed(app_engine, person, sql):
+                    taken[name].add((current.value, target.value))
+    assert taken == steps
+
+
+async def test_only_the_team_writes_its_draft(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    await _force(engine, "submissions", "DRAFT", world.first.submission)
+    sql = f"UPDATE submissions SET title = 'New' WHERE id = '{world.first.submission}'"
+    assert await _changed(app_engine, world.member, sql) == 1
+    for person in (world.first.user, world.administrator, world.judge):
+        assert await _changed(app_engine, person, sql) == 0
+
+
+@pytest.mark.parametrize(
+    "change_", ["cost = 0", "locked_until = now() + interval '9 years', locked_by = 'x'"]
+)
+async def test_nobody_touches_the_workers_side_of_a_job(
+    app_engine: AsyncEngine, world: World, change_: str
+) -> None:
+    for person in (world.first.user, world.judge, world.administrator):
+        sql = f"UPDATE evaluation_jobs SET {change_}"
+        assert await _changed(app_engine, person, sql) == 0
+
+
+async def test_a_judge_changes_nothing_else_while_finishing_a_job(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    await _force(engine, "evaluation_jobs", "SENT_FOR_REVIEW", world.first.submission)
+    finish = "UPDATE evaluation_jobs SET state = 'FINALIZED'"
+    assert await _changed(app_engine, world.judge, f"{finish}, cost = 7") == 0
+    assert await _changed(app_engine, world.judge, finish) == 1
+
+
+async def test_an_organizer_starts_a_job_only_from_the_beginning(
+    app_engine: AsyncEngine, world: World
+) -> None:
+    """Who asks is checked first, so it does not matter that this submission has a job."""
+    for column, value in (("cost", "1"), ("not_before", "now()"), ("issues", "'[1]'")):
+        sql = (
+            f"INSERT INTO evaluation_jobs (submission_id, rubric_id, idempotency_key, {column}) "
+            f"VALUES ('{world.first.submission}', '{world.first.rubric}', 'another', {value})"
+        )
+        with pytest.raises(DBAPIError, match="this person may not change job"):
+            async with as_person(app_engine, world.first.user) as connection:
+                await connection.execute(text(sql))
+
+
+async def test_a_role_that_was_taken_away_shows_nothing_any_more(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    for person in (world.judge, world.first.user):
+        assert await _count(app_engine, person, "submissions") > 0
+        await change(engine, "DELETE FROM user_roles WHERE user_id = :p", p=person)
+        assert await _count(app_engine, person, "submissions") == 0
+
+
+async def test_nobody_corrects_a_score_in_someone_elses_name(
+    app_engine: AsyncEngine, world: World
+) -> None:
+    def correction(by: uuid.UUID) -> str:
+        return (
+            "INSERT INTO corrections (submission_id, new_score, justification, corrected_by) "
+            f"VALUES ('{world.first.submission}', 80, 'A reason that is certainly long enough.', '{by}')"
+        )
+
+    organizer = world.first.user
+    assert await _changed(app_engine, organizer, correction(world.judge)) == 0
+    assert await _changed(app_engine, organizer, correction(organizer)) == 1
+
+
+async def test_teams_are_made_only_while_the_hackathon_is_open(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    sql = (
+        "INSERT INTO teams (hackathon_id, name, join_code, created_by) "
+        f"VALUES ('{world.first.hackathon}', 'Late', 'late-code', '{world.stranger}')"
+    )
+    for state, made in (("SUBMISSIONS_CLOSED", 0), ("PUBLISHED", 1)):
+        await change(engine, "ALTER TABLE hackathons DISABLE TRIGGER USER")
+        await change(engine, "UPDATE hackathons SET state = :s", s=state)
+        await change(engine, "ALTER TABLE hackathons ENABLE TRIGGER USER")
+        assert await _changed(app_engine, world.stranger, sql) == made
+
+
+async def test_nobody_joins_a_team_without_its_code(app_engine: AsyncEngine, world: World) -> None:
+    for ending in ("", " ON CONFLICT DO NOTHING"):
+        sql = (
+            "INSERT INTO team_members (team_id, hackathon_id, user_id) VALUES "
+            f"('{world.elsewhere.team}', '{world.elsewhere.hackathon}', '{world.stranger}'){ending}"
+        )
+        assert await _changed(app_engine, world.stranger, sql) == 0
+
+
+async def test_nobody_moves_a_membership_to_another_team(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    """It would still be the own row, so only the missing right to change it stops this."""
+    team = uuid.uuid4()
+    await change(
+        engine,
+        "INSERT INTO teams (id, hackathon_id, name, join_code, created_by) "
+        "VALUES (:t, :h, 'Other', 'other-code', :p)",
+        t=team,
+        h=world.first.hackathon,
+        p=world.stranger,
+    )
+    sql = f"UPDATE team_members SET team_id = '{team}' WHERE user_id = '{world.member}'"
+    assert await _changed(app_engine, world.member, sql) == 0
+
+
+async def test_the_audit_log_is_for_administrators(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    """It holds score differences before anything is released. Everyone can still add to it."""
+    for person in (world.member, world.first.user, world.judge):
+        assert await _count(app_engine, person, "audit_logs") == 0
+        async with as_person(app_engine, person) as connection:
+            await append_audit(
+                connection,
+                occurred_at=NOW,
+                actor_id=str(person),
+                actor_role="x",
+                action="test.event",
+                entity_type="x",
+                entity_id="x",
+                details={},
+            )
+    async with engine.connect() as connection:
+        assert (await verify_stored_chain(connection)).ok
+
+
+async def test_emails_go_only_to_people_one_works_with(
+    app_engine: AsyncEngine, world: World
+) -> None:
+    def to(person: uuid.UUID) -> str:
+        return (
+            "INSERT INTO notification_outbox (recipient_id, template, payload) "
+            f"VALUES ('{person}', 'results_released', '{{}}')"
+        )
+
+    organizer = world.first.user
+    assert await _changed(app_engine, organizer, to(world.member)) == 1
+    assert await _changed(app_engine, organizer, to(world.judge)) == 1
+    assert await _changed(app_engine, organizer, to(world.stranger)) == 0
+    assert await _changed(app_engine, world.stranger, to(world.member)) == 0
+
+
+async def test_people_can_make_their_own_rows_and_get_them_back(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    """A rule that looked the new row up in its table would not find it yet."""
+    organizer, stranger = world.first.user, world.stranger
+    async with as_person(app_engine, organizer) as connection:
+
+        async def make(sql: str, **params: object) -> uuid.UUID:
+            made: uuid.UUID = (await connection.execute(text(sql), params)).scalar_one()
+            return made
+
+        hackathon = await make(
+            "INSERT INTO hackathons (title, problem_statement, owner_id, starts_at, "
+            "submission_deadline) VALUES ('t', 'p', :u, now(), now() + interval '1 day') "
+            "RETURNING id",
+            u=organizer,
+        )
+        await make(
+            "INSERT INTO rubrics (hackathon_id, version) VALUES (:h, 'v1') RETURNING id",
+            h=hackathon,
+        )
+    new_team = (
+        "INSERT INTO teams (hackathon_id, name, join_code, created_by) "
+        f"VALUES ('{hackathon}', 'n', 'code', '{stranger}') RETURNING id"
+    )
+    assert await _changed(app_engine, stranger, new_team) == 0  # it is still a draft
+    await change(engine, "UPDATE hackathons SET state = 'PUBLISHED' WHERE id = :h", h=hackathon)
+    async with as_person(app_engine, stranger) as connection:
+        team = (await connection.execute(text(new_team))).scalar_one()
+        for sql in (
+            "INSERT INTO team_members (team_id, hackathon_id, user_id) "
+            f"VALUES ('{team}', '{hackathon}', '{stranger}') RETURNING team_id",
+            "INSERT INTO submissions (team_id, hackathon_id) "
+            f"VALUES ('{team}', '{hackathon}') RETURNING id",
+        ):
+            assert (await connection.execute(text(sql))).scalar_one()
+
+
+async def test_what_a_person_sees_is_worked_out_once_for_each_query(
+    engine: AsyncEngine, app_engine: AsyncEngine, world: World
+) -> None:
+    """Asking for every row took half a minute with 3,000 submissions."""
+    hashed = {
+        "submissions": world.member,
+        "evaluation_jobs": world.first.user,
+        "evaluations": world.first.user,
+        "criterion_scores": world.judge,
+        "user_profiles": world.first.user,
+    }
+    for table, person in hashed.items():
+        async with as_person(app_engine, person) as connection:
+            plan = await connection.scalars(text(f"EXPLAIN SELECT * FROM {table}"))
+            text_ = "\n".join(plan)
+        assert "hashed SubPlan" in text_, table
+        per_row = re.search(r"Filter: .*(sees_|visible_|managed_|reviewed_|my_)", text_)
+        assert per_row is None, text_

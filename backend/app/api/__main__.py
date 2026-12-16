@@ -1,7 +1,8 @@
 """Run the API:  cd backend; uv run python -m app.api
 
 It needs DATABASE_URL and a place for uploaded files: STORAGE_DIR, or the Supabase settings. It
-listens on API_HOST and PORT, by default http://127.0.0.1:8000.
+listens on API_HOST and PORT, by default http://127.0.0.1:8000. Without SUPABASE_URL nobody can sign
+in.
 
 Behind a proxy, the caller's address comes from that proxy. TRUSTED_PROXIES names it; by default
 only this computer is believed.
@@ -20,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app import config as app_config
 from app.api.main import create_app
 from app.api.services import Services
+from app.auth.tokens import open_verifier
 from app.config import ConfigurationError, Settings
 from app.db.engine import build_engine
 from app.intake.storage import FileStorage, open_storage
@@ -32,12 +34,13 @@ logger = logging.getLogger("dual_lens.api")
 
 
 async def _serve(settings: Settings, engine: AsyncEngine, storage: FileStorage) -> int:
+    tokens = open_verifier(settings)
     try:
         refused = await check_login(settings, engine, logger)
         if refused:
             return refused
         config = uvicorn.Config(
-            create_app(settings, Services(engine=engine, storage=storage)),
+            create_app(settings, Services(engine=engine, storage=storage, tokens=tokens)),
             host=settings.api_host,
             port=settings.port,
             log_config=None,
@@ -48,11 +51,16 @@ async def _serve(settings: Settings, engine: AsyncEngine, storage: FileStorage) 
             limit_concurrency=MAX_CONNECTIONS,
             timeout_graceful_shutdown=STOP_SECONDS,
         )
+        if tokens is None:
+            logger.warning("SUPABASE_URL is not set, so nobody can sign in")
         logger.info("the API listens on %s:%s", settings.api_host, settings.port)
         await uvicorn.Server(config).serve()
         return 0
     finally:
-        await asyncio.gather(storage.aclose(), engine.dispose(), return_exceptions=True)
+        closing = [storage.aclose(), engine.dispose()]
+        if tokens is not None:
+            closing.append(tokens.aclose())
+        await asyncio.gather(*closing, return_exceptions=True)
 
 
 def main() -> int:

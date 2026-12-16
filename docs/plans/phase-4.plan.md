@@ -86,6 +86,13 @@ A file that is encrypted, corrupt, empty or too slow raises `UnreadableFileError
 - **Files:** the same four actions for a Supabase bucket and a local folder: read, save, delete, signed link (DEC-93).
 - **Email:** a queue in the database, sent by the worker (DEC-94).
 
+### 4.9 Sign-in and roles
+
+- **Tokens:** checked on our server with Supabase's public keys (DEC-95).
+- **In an endpoint:** `SignedIn` gives the account, and `require_role(...)` also asks for a role. All work for a person happens inside `as_person(engine, account.id)`.
+- **In the database:** `PERSONAL` in migration 0001 says for each table what a person sees, adds and changes (DEC-96). A new table needs a line there, and a test fails without it.
+- **For slice 4.10:** a student cannot see a team before joining it and cannot lock a hackathon's row, because the rules hide both. Joining by code and checking the deadline need a database function, or a step without a named person that checks the rights first.
+
 ## Decisions
 
 | Topic | Decision | Why |
