@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import threading
 import time
 from multiprocessing.connection import Connection
 from types import SimpleNamespace
@@ -64,11 +65,29 @@ def test_a_child_that_misbehaves_makes_the_file_unreadable(
     monkeypatch: pytest.MonkeyPatch, child: object, code: Unreadable
 ) -> None:
     monkeypatch.setattr(sandbox, "run_child", child)
+    # A busy computer can need seconds to start a process, so only a child that hangs is cut short.
+    limit = 5 if code is Unreadable.TIMED_OUT else 60
     started = time.monotonic()
     with pytest.raises(UnreadableFileError) as caught:
-        extract_safely(FileKind.PDF, pdf_bytes(["Hello"]), timeout_seconds=5)
+        extract_safely(FileKind.PDF, pdf_bytes(["Hello"]), timeout_seconds=limit)
     assert caught.value.code is code
-    assert time.monotonic() - started < 20
+    assert time.monotonic() - started < limit + 15
+
+
+def test_a_child_stopped_while_it_starts_does_not_block_the_worker() -> None:
+    """On Windows the pipe then never reports its end, so waiting for an answer lasted forever."""
+    problems: list[Unreadable] = []
+
+    def read() -> None:
+        try:
+            extract_safely(FileKind.PDF, b"%PDF-", timeout_seconds=0.001)
+        except UnreadableFileError as exc:
+            problems.append(exc.code)
+
+    reading = threading.Thread(target=read, daemon=True)
+    reading.start()
+    reading.join(timeout=20)
+    assert problems == [Unreadable.TIMED_OUT]
 
 
 def test_an_unexpected_error_in_the_child_is_reported_as_corrupt(

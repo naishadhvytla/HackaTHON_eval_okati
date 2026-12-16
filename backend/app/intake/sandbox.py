@@ -15,7 +15,7 @@ import os
 import sys
 import threading
 from dataclasses import asdict
-from multiprocessing.connection import Connection
+from multiprocessing.connection import Connection, wait
 from typing import Final
 
 from pydantic import TypeAdapter, ValidationError
@@ -84,6 +84,11 @@ def extract_safely(
     sender.close()  # so that a child that dies is noticed at once
     deadline.start()
     try:
+        # Also wait for the process itself. If it ends while it is starting, Windows keeps the pipe
+        # open, and reading from it would wait forever.
+        wait([receiver, process.sentinel])
+        if not receiver.poll():
+            raise EOFError
         return _understand(receiver.recv_bytes(MAX_ANSWER_BYTES))
     except (EOFError, OSError, ValueError, TypeError, RecursionError, ValidationError):
         code = Unreadable.TIMED_OUT if too_slow.is_set() else Unreadable.CORRUPT
