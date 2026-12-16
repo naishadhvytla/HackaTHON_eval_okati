@@ -184,7 +184,7 @@ async def test_details_cannot_be_skipped_by_calling_them_deleted(engine: AsyncEn
         "github_url = NULL, demo_url = NULL"
     )
     for sql in (f"{SUBMIT}, {deleted}", f"UPDATE submissions SET {deleted}"):
-        with pytest.raises(DBAPIError, match="text_is_deleted_completely"):
+        with pytest.raises(DBAPIError, match="is locked"):
             await change(engine, sql)
 
 

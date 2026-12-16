@@ -62,7 +62,7 @@ MIN_JUSTIFICATION_CHARS: Final = 30
 # The role the API and worker use. It is not the owner, so it cannot disable a trigger.
 APP_ROLE: Final = "dual_lens_app"
 # History: rows are added and never changed (FR-15, FR-18, NFR-12). The one exception is the text of
-# a package, which is deleted 180 days after release (SEC-10).
+# a package, which is deleted when it is due (SEC-10).
 APPEND_ONLY: Final = (
     "audit_logs",
     "evaluations",
@@ -261,7 +261,7 @@ submissions = Table(
     _fk("hackathon_id", "hackathons.id", index=False),
     Column("team_id", Uuid, nullable=False, unique=True),
     Column("state", Text, nullable=False, server_default=SubmissionState.DRAFT.value),
-    # What the team types in (FR-04). Everything but the title is deleted 180 days after release.
+    # What the team types in (FR-04). Everything but the title is deleted later (SEC-10).
     Column("title", Text),
     Column("abstract", Text),
     Column("alignment", Text),
@@ -294,19 +294,11 @@ submissions = Table(
         "(state = 'RELEASED') = (released_at IS NOT NULL)", name="released_with_its_time"
     ),
     CheckConstraint(
-        "raw_text_deleted_at IS NULL OR (released_at IS NOT NULL AND abstract IS NULL "
-        "AND alignment IS NULL AND technologies IS NULL AND github_url IS NULL "
-        "AND demo_url IS NULL)",
+        "raw_text_deleted_at IS NULL OR (abstract IS NULL AND alignment IS NULL "
+        "AND technologies IS NULL AND github_url IS NULL AND demo_url IS NULL)",
         name="text_is_deleted_completely",
     ),
     Index(None, "hackathon_id", "state"),
-    # Serves expired_texts: released submissions that still have their text.
-    Index(
-        "ix_submissions_text_to_delete",
-        "released_at",
-        "id",
-        postgresql_where=text("raw_text_deleted_at IS NULL AND released_at IS NOT NULL"),
-    ),
 )
 submission_files = Table(
     "submission_files",

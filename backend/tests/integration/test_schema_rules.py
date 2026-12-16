@@ -139,6 +139,8 @@ def supabase_like(test_database: URL, alembic_config: Config) -> Iterator[URL]:
             "GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role",
             "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES "
             "TO anon, authenticated, service_role",
+            "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS "
+            "TO anon, authenticated, service_role",
         )
     )
     try:
@@ -176,6 +178,24 @@ async def test_c1_the_public_api_roles_can_do_nothing(supabase_like: URL) -> Non
                 )
             )
             assert list(reachable) == []
+    finally:
+        await engine.dispose()
+
+
+async def test_c1_the_public_api_roles_cannot_call_a_function(supabase_like: URL) -> None:
+    """Supabase offers every function in this schema over its API."""
+    engine = create_async_engine(supabase_like)
+    try:
+        async with engine.connect() as connection:
+            callable_by = await connection.scalars(
+                text(
+                    "SELECT r || ':' || proname FROM pg_proc, "
+                    "unnest(ARRAY['anon', 'authenticated', 'service_role']) r "
+                    "WHERE pronamespace = 'public'::regnamespace "
+                    "AND has_function_privilege(r, oid, 'EXECUTE')"
+                )
+            )
+            assert list(callable_by) == []
     finally:
         await engine.dispose()
 

@@ -65,9 +65,9 @@
 
 | Severity | Finding | Fix |
 |---|---|---|
-| high | A draft could be marked as "text deleted" and then submitted without an abstract. | The mark is allowed only after a release. |
+| high | A draft could be marked as "text deleted" and then submitted without an abstract. | The mark is allowed only when the text is due, and never together with a change of status. |
 | medium | The application could choose the time of deletion, which is the proof for SEC-10. | The database sets it, like the time of release. |
-| low | The daily search for text to delete read every submission. | A small index holds only released submissions that still have their text. |
+| low | The daily search for text to delete reads every submission that still has its text. | Accepted: it runs once a day over a few thousand rows. An index was added and removed again when unreleased submissions were included. |
 
 ### Planned
 
@@ -78,7 +78,6 @@
 ### Accepted, with reasons
 
 - **Evaluators' outputs and judges' comments stay** after the text is deleted, although they can quote it. They are part of the score's history (DEC-86).
-- **Text of a submission that is never released stays.** SEC-10 counts from the release. This is a question for the owner.
 
 ### Not accepted
 

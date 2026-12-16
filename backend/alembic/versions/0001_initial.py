@@ -13,8 +13,8 @@ hand-written:
 - An audit row must continue the hash chain (FR-18).
 - A hackathon, rubric, submission and job start in their first state and move only as the state
   machines in ``app.domain.states`` allow (a test compares them).
-- A submission and its files cannot change once it is submitted (FR-04). 180 days after release
-  its text can be deleted, and nothing else (SEC-10).
+- A submission and its files cannot change once it is submitted (FR-04). 180 days after release,
+  or after the deadline if it is never released, its text can be deleted and nothing else (SEC-10).
 - Row-level security is on everywhere and Supabase's API roles have no access.
 - The application connects as a member of ``dual_lens_app``. That role does not own the tables, so
   it can neither disable a trigger nor change history. The owner still could, and the hash chain
@@ -121,28 +121,51 @@ MOVES = {
     ),
 }
 
+# SEC-10 counts 180 days from the release. Without one, they start at the hackathon's deadline, and
+# the submission itself must be as old: a mistyped deadline must not delete new work (DEC-86).
+TEXT_IS_DUE = """
+CREATE FUNCTION submission_text_is_due(submission uuid) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = '' AS $$
+    SELECT EXISTS (
+        SELECT FROM public.submissions s JOIN public.hackathons h ON h.id = s.hackathon_id
+            WHERE s.id = submission AND CASE
+                WHEN s.released_at IS NOT NULL THEN s.released_at <= now() - interval '180 days'
+                ELSE h.submission_deadline <= now() - interval '180 days'
+                    AND coalesce(s.submitted_at, s.created_at) <= now() - interval '180 days'
+            END)
+$$;
+"""
+
 # Once submitted, only the state moves on. Both times are set here: a release dated back would let
-# the text be deleted at once, and the time of deletion is the proof that it happened. CHECK
-# constraints make sure that all of the text goes, and only after a release.
+# the text be deleted at once, and the time of deletion is the proof that it happened. A CHECK
+# makes sure that all of the text goes. Afterwards nothing can be typed in again.
 GUARD_SUBMISSION = """
 CREATE FUNCTION guard_submission() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 DECLARE
     may_change text[] := ARRAY['state', 'updated_at'];
 BEGIN
-    IF OLD.state = 'DRAFT' THEN
-        RETURN COALESCE(NEW, OLD);
-    END IF;
-    IF TG_OP = 'UPDATE' THEN
+    IF TG_OP = 'DELETE' THEN
+        IF OLD.state = 'DRAFT' THEN
+            RETURN OLD;
+        END IF;
+    ELSIF NEW.raw_text_deleted_at IS DISTINCT FROM OLD.raw_text_deleted_at THEN
+        NEW.raw_text_deleted_at := now();
+        may_change := ARRAY[
+            'updated_at', 'raw_text_deleted_at', 'abstract', 'alignment', 'technologies',
+            'github_url', 'demo_url'];
+        IF OLD.raw_text_deleted_at IS NULL AND public.submission_text_is_due(OLD.id)
+            AND to_jsonb(NEW) - may_change = to_jsonb(OLD) - may_change
+        THEN
+            RETURN NEW;
+        END IF;
+    ELSIF OLD.state = 'DRAFT' THEN
+        IF OLD.raw_text_deleted_at IS NULL THEN
+            RETURN NEW;
+        END IF;
+    ELSE
         IF NEW.state = 'RELEASED' AND OLD.state <> 'RELEASED' THEN
             NEW.released_at := now();
             may_change := may_change || 'released_at'::text;
-        ELSIF OLD.released_at <= now() - interval '180 days'
-            AND OLD.raw_text_deleted_at IS NULL AND NEW.raw_text_deleted_at IS NOT NULL
-        THEN
-            NEW.raw_text_deleted_at := now();
-            may_change := may_change || ARRAY[
-                'raw_text_deleted_at', 'abstract', 'alignment', 'technologies', 'github_url',
-                'demo_url'];
         END IF;
         IF to_jsonb(NEW) - may_change = to_jsonb(OLD) - may_change THEN
             RETURN NEW;
@@ -158,14 +181,12 @@ GUARD_SUBMISSION_FILES = """
 CREATE FUNCTION guard_submission_files() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 DECLARE
     parent uuid;
-    parent_state text;
+    is_open boolean;
 BEGIN
     IF TG_OP = 'UPDATE' AND NEW.storage_path IS NULL
         AND to_jsonb(NEW) - ARRAY['storage_path', 'original_name']
             = to_jsonb(OLD) - ARRAY['storage_path', 'original_name']
-        AND EXISTS (
-            SELECT FROM public.submissions
-                WHERE id = OLD.submission_id AND released_at <= now() - interval '180 days')
+        AND public.submission_text_is_due(OLD.submission_id)
     THEN
         RETURN NEW;
     END IF;
@@ -173,8 +194,9 @@ BEGIN
         SELECT DISTINCT s FROM unnest(ARRAY[OLD.submission_id, NEW.submission_id]) AS s
             WHERE s IS NOT NULL ORDER BY s
     LOOP
-        SELECT state INTO parent_state FROM public.submissions WHERE id = parent FOR SHARE;
-        IF parent_state IS DISTINCT FROM 'DRAFT' THEN
+        SELECT state = 'DRAFT' AND raw_text_deleted_at IS NULL INTO is_open
+            FROM public.submissions WHERE id = parent FOR SHARE;
+        IF is_open IS NOT TRUE THEN
             RAISE EXCEPTION 'submission % is locked', parent USING ERRCODE = 'restrict_violation';
         END IF;
     END LOOP;
@@ -199,9 +221,7 @@ BEGIN
         RETURN NEW;
     ELSIF NEW.package_json IS NULL
         AND to_jsonb(NEW) - 'package_json' = to_jsonb(OLD) - 'package_json'
-        AND EXISTS (
-            SELECT FROM public.submissions
-                WHERE id = OLD.submission_id AND released_at <= now() - interval '180 days')
+        AND public.submission_text_is_due(OLD.submission_id)
     THEN
         RETURN NEW;
     END IF;
@@ -314,8 +334,11 @@ BEGIN
         WHERE rolname IN ('anon', 'authenticated', 'service_role')
     LOOP
         EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %I', api_role);
+        EXECUTE format('REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM %I', api_role);
         EXECUTE format(
             'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM %I', api_role);
+        EXECUTE format(
+            'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM %I', api_role);
     END LOOP;
 END
 $$;
@@ -325,6 +348,7 @@ $$;
 FUNCTIONS = {
     "forbid_change": FORBID_CHANGE,
     "guard_state": GUARD_STATE,
+    "submission_text_is_due": TEXT_IS_DUE,
     "guard_rubric": GUARD_RUBRIC,
     "guard_rubric_criteria": GUARD_RUBRIC_CRITERIA,
     "guard_submission": GUARD_SUBMISSION,
@@ -397,6 +421,10 @@ def _set_access() -> None:
         )
     # Its trigger allows one change only: deleting the text when it is due.
     op.execute("GRANT UPDATE (package_json) ON evaluation_packages TO dual_lens_app")
+    # Postgres lets everyone call a new function, and Supabase offers it over its API.
+    for function in FUNCTIONS:
+        op.execute(f"REVOKE ALL ON FUNCTION {function} FROM PUBLIC")
+    op.execute("GRANT EXECUTE ON FUNCTION submission_text_is_due TO dual_lens_app")
     op.execute(CLOSE_PUBLIC_API)
 
 
@@ -784,7 +812,7 @@ def upgrade() -> None:
             name=op.f("ck_submissions_state_valid"),
         ),
         sa.CheckConstraint(
-            "raw_text_deleted_at IS NULL OR (released_at IS NOT NULL AND abstract IS NULL AND alignment IS NULL AND technologies IS NULL AND github_url IS NULL AND demo_url IS NULL)",
+            "raw_text_deleted_at IS NULL OR (abstract IS NULL AND alignment IS NULL AND technologies IS NULL AND github_url IS NULL AND demo_url IS NULL)",
             name=op.f("ck_submissions_text_is_deleted_completely"),
         ),
         sa.ForeignKeyConstraint(
@@ -807,13 +835,6 @@ def upgrade() -> None:
         "submissions",
         ["hackathon_id", "state"],
         unique=False,
-    )
-    op.create_index(
-        "ix_submissions_text_to_delete",
-        "submissions",
-        ["released_at", "id"],
-        unique=False,
-        postgresql_where=sa.text("raw_text_deleted_at IS NULL AND released_at IS NOT NULL"),
     )
     op.create_table(
         "team_members",
@@ -1369,11 +1390,6 @@ def downgrade() -> None:
     op.drop_table("corrections")
     op.drop_index(op.f("ix_team_members_user_id_team_id"), table_name="team_members")
     op.drop_table("team_members")
-    op.drop_index(
-        "ix_submissions_text_to_delete",
-        table_name="submissions",
-        postgresql_where=sa.text("raw_text_deleted_at IS NULL AND released_at IS NOT NULL"),
-    )
     op.drop_index(op.f("ix_submissions_hackathon_id_state"), table_name="submissions")
     op.drop_table("submissions")
     op.drop_table("rubric_criteria")
@@ -1402,6 +1418,6 @@ def downgrade() -> None:
     op.drop_table("users")
     op.drop_table("audit_logs")
     for function in FUNCTIONS:
-        op.execute(f"DROP FUNCTION IF EXISTS {function}()")
+        op.execute(f"DROP FUNCTION IF EXISTS {function}")
     # The role stays: other databases on this server may use it.
     op.execute("REVOKE USAGE ON SCHEMA public FROM dual_lens_app")

@@ -1,4 +1,7 @@
-"""Submission text is deleted 180 days after release, and only then (SEC-10, BD-08, NFR-06)."""
+"""Submission text is deleted 180 days after release, and never earlier (SEC-10, BD-08, NFR-06).
+
+For a submission that is never released, the 180 days start at the hackathon's deadline (DEC-86).
+"""
 
 from typing import Any
 
@@ -10,11 +13,16 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.db.models import APP_ROLE
 from app.db.retention import ExpiredText, delete_raw_text, expired_texts
 from tests.support.builders import A82, B85, raw_output
-from tests.support.database import Seed
+from tests.support.database import Seed, seed_package
 from tests.support.worker import NOW, at, change, config, events, ready, rows
 from worker.runner import process_next
 
 pytestmark = pytest.mark.integration
+
+
+async def _draft(engine: AsyncEngine) -> Seed:
+    async with engine.begin() as connection:
+        return await seed_package(connection)
 
 
 async def _released(engine: AsyncEngine, days_ago: str, *, like: Seed | None = None) -> Seed:
@@ -42,6 +50,24 @@ async def _released(engine: AsyncEngine, days_ago: str, *, like: Seed | None = N
     )
     await change(engine, "ALTER TABLE submissions ENABLE TRIGGER USER")
     return seed
+
+
+async def _aged(engine: AsyncEngine, *, deadline: str, submission: str) -> None:
+    """Move the only hackathon's deadline and the only submission this far into the past."""
+    await change(
+        engine,
+        "UPDATE hackathons SET starts_at = now() - interval '9 years', "
+        "submission_deadline = now() - CAST(:d AS text)::interval",
+        d=deadline,
+    )
+    await change(engine, "ALTER TABLE submissions DISABLE TRIGGER USER")
+    await change(
+        engine,
+        "UPDATE submissions SET created_at = now() - CAST(:a AS text)::interval, submitted_at = "
+        "CASE WHEN submitted_at IS NOT NULL THEN now() - CAST(:a AS text)::interval END",
+        a=submission,
+    )
+    await change(engine, "ALTER TABLE submissions ENABLE TRIGGER USER")
 
 
 async def _as_app(engine: AsyncEngine, sql: str) -> None:
@@ -145,6 +171,87 @@ async def test_expired_text_can_be_deleted_but_nothing_can_be_rewritten(
     for attempt in (_as_app, change):
         with pytest.raises(DBAPIError, match=refused):
             await attempt(engine, attack)
+
+
+# ---------------------------------------------------------------- never released
+@pytest.mark.parametrize("submitted", [True, False])
+async def test_text_that_is_never_released_goes_after_the_deadline(
+    engine: AsyncEngine, submitted: bool
+) -> None:
+    seed = await ready(engine) if submitted else await _draft(engine)
+    await _aged(engine, deadline="180 days", submission="181 days")
+    (expired,) = await _expired(engine)
+    assert expired.submission_id == seed.submission
+    await _delete(engine, expired)
+    (row,) = await rows(
+        engine,
+        "SELECT s.abstract, s.raw_text_deleted_at IS NOT NULL AS gone, p.package_json "
+        "FROM submissions s JOIN evaluation_packages p ON p.submission_id = s.id",
+    )
+    assert row == {"abstract": None, "gone": True, "package_json": None}
+
+
+@pytest.mark.parametrize(
+    ("deadline", "submission"),
+    [
+        ("179 days 23 hours", "181 days"),
+        ("400 days", "1 day"),  # a mistyped year must not delete new work
+    ],
+)
+@pytest.mark.parametrize("submitted", [True, False])
+async def test_unreleased_text_is_never_deleted_early(
+    engine: AsyncEngine, submitted: bool, deadline: str, submission: str
+) -> None:
+    await (ready(engine) if submitted else _draft(engine))
+    await _aged(engine, deadline=deadline, submission=submission)
+    assert await _expired(engine) == []
+    for attack in (SUBMISSION, PACKAGE):
+        with pytest.raises(DBAPIError, match=r"is locked|is append-only"):
+            await _as_app(engine, attack)
+
+
+async def test_without_a_deadline_nothing_is_due(engine: AsyncEngine) -> None:
+    await _draft(engine)
+    await _aged(engine, deadline="200 days", submission="200 days")
+    await change(engine, "UPDATE hackathons SET submission_deadline = NULL")
+    assert await _expired(engine) == []
+
+
+async def test_a_late_release_starts_the_time_again(engine: AsyncEngine) -> None:
+    await _released(engine, "10 days")
+    await _aged(engine, deadline="300 days", submission="300 days")
+    assert await _expired(engine) == []
+
+
+@pytest.mark.parametrize(
+    "attack",
+    [
+        "UPDATE submissions SET state = 'SUBMITTED'",
+        "UPDATE submissions SET abstract = 'new'",
+        "UPDATE submissions SET raw_text_deleted_at = NULL",
+        "INSERT INTO submission_files (submission_id, storage_path, original_name, content_type, "
+        "size_bytes, sha256) SELECT id, 'p', 'n', 't', 9, repeat('0', 64) FROM submissions",
+    ],
+)
+async def test_a_draft_whose_text_is_gone_cannot_be_used_again(
+    engine: AsyncEngine, attack: str
+) -> None:
+    await _draft(engine)
+    await change(engine, "UPDATE submissions SET submitted_at = now(), consent_at = now()")
+    await _aged(engine, deadline="200 days", submission="200 days")
+    (expired,) = await _expired(engine)
+    await _delete(engine, expired)
+    with pytest.raises(DBAPIError, match="is locked"):
+        await change(engine, attack)
+
+
+async def test_text_cannot_be_deleted_while_the_status_changes(engine: AsyncEngine) -> None:
+    """Otherwise an old draft could be submitted without its details."""
+    await _draft(engine)
+    await change(engine, "UPDATE submissions SET submitted_at = now(), consent_at = now()")
+    await _aged(engine, deadline="200 days", submission="200 days")
+    with pytest.raises(DBAPIError, match="is locked"):
+        await change(engine, f"{SUBMISSION}, state = 'SUBMITTED'")
 
 
 async def test_text_is_deleted_once(engine: AsyncEngine) -> None:

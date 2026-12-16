@@ -1,4 +1,7 @@
-"""Deleting the text of a submission 180 days after its release (SEC-10, BD-08, NFR-06).
+"""Deleting the text of a submission after 180 days (SEC-10, BD-08, NFR-06, DEC-86).
+
+The days count from the release, or from the hackathon's deadline if it is never released. The
+database function ``submission_text_is_due`` decides, and the triggers refuse anything earlier.
 
 What goes: the abstract, the alignment, the technologies, both addresses, the text of the frozen
 package, and the names and paths of the files. What stays: the title, every hash, the evaluators'
@@ -6,15 +9,13 @@ outputs, the scores and the audit log.
 
 The files themselves are in storage. Delete them first: afterwards nobody knows where they are. If
 the program stops in between, the submission is still listed, and both steps can run again.
-
-The database refuses to delete anything earlier, whatever this code does.
 """
 
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.audit.store import append_audit
@@ -28,12 +29,12 @@ class ExpiredText:
 
 
 async def expired_texts(connection: AsyncConnection) -> list[ExpiredText]:
-    """Submissions whose text is due, the oldest release first, by the database's clock."""
+    """Submissions whose text is due by the database's clock, the oldest first."""
     due = await connection.execute(
         select(submissions.c.id)
-        .where(submissions.c.released_at <= func.now() - text("interval '180 days'"))
         .where(submissions.c.raw_text_deleted_at.is_(None))
-        .order_by(submissions.c.released_at, submissions.c.id)
+        .where(func.submission_text_is_due(submissions.c.id))
+        .order_by(submissions.c.created_at, submissions.c.id)
     )
     found = []
     for submission_id in due.scalars().all():

@@ -83,4 +83,4 @@ def test_downgrade_removes_everything(monkeypatch: pytest.MonkeyPatch) -> None:
     created = re.findall(r"CREATE FUNCTION (\w+)\(", _offline(monkeypatch, "up"))
     assert "guard_submission" in created
     for function in created:
-        assert f"DROP FUNCTION IF EXISTS {function}()" in sql
+        assert f"DROP FUNCTION IF EXISTS {function};" in sql

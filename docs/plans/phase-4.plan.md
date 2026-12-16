@@ -77,7 +77,7 @@ A file that is encrypted, corrupt, empty or too slow raises `UnreadableFileError
 | Incomplete evidence | An unreadable file, an unreachable repository or a truncated package always sends the result to a judge (`EVIDENCE_INCOMPLETE`). | Two evaluators can agree on a low score because neither saw the missing part. The SRS asks for an inaccessible repository to be flagged for the judge; this treats the other two the same way. |
 | Links | Kept. Only the parts that identify the team or a person are removed (DEC-83). | Owner's answer of 16 Dec 2026: without the link, nobody can see whether a reference is relevant. |
 | Form fields | Title, abstract, alignment and technologies are evidence units of kind `form`. | FR-04 collects them, and evaluators need them. |
-| Retention | The text can be deleted 180 days after release and never earlier, leaving hashes, scores and audit events (DEC-86). Triggers enforce it, not a database function as first planned. | SEC-10 requires it, but Phase 3 made these rows undeletable. A function with the owner's rights would be one more thing to protect. |
+| Retention | The text can be deleted 180 days after the release, or after the deadline if it is never released, and never earlier, leaving hashes, scores and audit events (DEC-86). Triggers enforce it, not a database function as first planned. | SEC-10 requires it, but Phase 3 made these rows undeletable. A function with the owner's rights would be one more thing to protect. |
 
 ## New dependencies
 
