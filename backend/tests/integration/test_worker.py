@@ -5,9 +5,10 @@ Covers TC-08 (no duplicates), TC-16 (failures reach review), TC-25 (audit rollba
 """
 
 import asyncio
+import contextlib
 import logging
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -702,17 +703,22 @@ async def test_an_unexpected_error_while_evaluating_means_review(
 # ---------------------------------------------------------------- NFR-02: the worker loop
 @dataclass
 class Busy:
-    """Counts how many calls run at the same time."""
+    """Counts how many calls run at the same time. The first one waits for a second one."""
 
     model: str
     raw: str
     running: int = 0
     most: int = 0
+    together: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def call(self, messages: list[Message]) -> CallResult:
         self.running += 1
         self.most = max(self.most, self.running)
-        await asyncio.sleep(0.05)
+        if self.running > 1:
+            self.together.set()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self.together.wait(), timeout=10)
+        await asyncio.sleep(0.05)  # time for one job too many to show up
         self.running -= 1
         return await FixtureEvaluator(self.model, [self.raw]).call(messages)
 
