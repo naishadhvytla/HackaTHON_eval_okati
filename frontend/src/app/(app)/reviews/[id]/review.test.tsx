@@ -28,10 +28,10 @@ beforeEach(() => vi.clearAllMocks());
 describe("the comparison", () => {
   test("opens the evidence as plain text, and shows what does not exist without a link", async () => {
     await show(review(), "JUDGE");
-    await userEvent.click(screen.getAllByRole("button", { name: "F1:p1:1" })[0]!);
+    await userEvent.click(screen.getByRole("button", { name: /^F1:p1:1\s+evidence of evaluator B for Idea$/ }));
     const dialog = screen.getByRole("dialog", { name: "F1:p1:1: page 1" });
     expect(dialog.textContent).toContain("It <b>works</b>.");
-    expect(screen.queryByRole("button", { name: "F9:gone:1" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^F9:gone:1/ })).toBeNull();
     expect(screen.getAllByText("F9:gone:1")).not.toHaveLength(0);
   });
 

@@ -6,8 +6,7 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { hackathonQuery } from "@/api/queries";
-import { Loading, PageHead } from "@/components/page";
-import { Problem } from "@/components/ui/notice";
+import { NotLoaded, PageHead } from "@/components/page";
 import { HACKATHON_STATES } from "@/lib/words";
 
 const PARTS = [
@@ -18,13 +17,14 @@ const PARTS = [
 
 export function HackathonFrame({ id, children }: { id: string; children: ReactNode }) {
   const pathname = usePathname();
-  const { data, error, isPending } = useQuery(hackathonQuery(id));
-  if (isPending) return <Loading />;
-  if (error !== null) return <Problem error={error} />;
+  const query = useQuery(hackathonQuery(id));
+  const { data } = query;
+  if (data === undefined) return <NotLoaded query={query} />;
   if (!data.is_own) return <p>Somebody else organizes this hackathon.</p>;
+  const here = PARTS.find(([part]) => pathname === `/organize/${id}${part}`);
   return (
     <>
-      <PageHead title={data.title} state={HACKATHON_STATES[data.state]}>
+      <PageHead title={data.title} part={here?.[1]} state={HACKATHON_STATES[data.state]}>
         <nav aria-label="Parts of this hackathon" className="flex flex-wrap gap-1">
           {PARTS.map(([part, label]) => {
             const href = `/organize/${id}${part}`;

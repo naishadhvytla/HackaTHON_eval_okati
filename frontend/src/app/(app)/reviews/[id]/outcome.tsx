@@ -12,7 +12,10 @@ export function Outcome({ review }: { review: Schema["ReviewView"] }) {
   const { score, decision, spot_check: check, corrections } = review;
   if (review.state === "SENT_FOR_REVIEW") return null;
   return (
-    <section aria-label="Result" className="flex flex-col gap-4 rounded-lg bg-human-field p-5">
+    <section aria-labelledby="result" className="flex flex-col gap-4 rounded-lg bg-human-field p-5">
+      <h2 id="result" className="text-lg font-bold">
+        Result
+      </h2>
       <p>
         {score === null ? (
           <strong className="text-lg">No score</strong>

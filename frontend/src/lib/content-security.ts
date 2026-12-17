@@ -4,12 +4,12 @@ interface Options {
   /** A new random number for every request. Only scripts that carry it may run. */
   nonce: string;
   /** Addresses of the API and of the sign-in service. */
-  connectTo: readonly (string | undefined)[];
+  connectTo: readonly string[];
   isDevelopment: boolean;
 }
 
 export function contentSecurityPolicy({ nonce, connectTo, isDevelopment }: Options): string {
-  const origins = connectTo.filter((address) => !!address).map((address) => new URL(address!).origin);
+  const origins = connectTo.filter((address) => address !== "").map((address) => new URL(address).origin);
   const rules: Record<string, string[]> = {
     "default-src": ["'self'"],
     "script-src": ["'self'", `'nonce-${nonce}'`, "'strict-dynamic'"],

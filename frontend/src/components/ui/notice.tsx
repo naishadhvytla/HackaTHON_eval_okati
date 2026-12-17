@@ -1,6 +1,9 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { problemFrom } from "@/api/problem";
+import { announce } from "@/lib/announce";
 
 const LOOK = {
   plain: "bg-field",
@@ -11,13 +14,23 @@ const LOOK = {
 interface NoticeProps {
   kind?: keyof typeof LOOK;
   title?: string;
-  children: ReactNode;
+  /** It tells what has just happened, so screen readers say it too. */
+  isNews?: boolean;
+  children?: ReactNode;
 }
 
-/** An alert is read out at once by a screen reader, the others when there is a pause. */
-export function Notice({ kind = "plain", title, children }: NoticeProps) {
+export function Notice({ kind = "plain", title, isNews = false, children }: NoticeProps) {
+  const box = useRef<HTMLDivElement>(null);
+  const isAlert = isNews && kind === "alert";
+  useEffect(() => {
+    if (isNews && !isAlert) announce(title ?? box.current?.textContent ?? "");
+  }, [isNews, isAlert, title]);
   return (
-    <div role={kind === "alert" ? "alert" : "status"} className={`rounded-md p-4 ${LOOK[kind]}`}>
+    <div
+      ref={box}
+      role={isAlert ? "alert" : undefined}
+      className={`rounded-md p-4 ${LOOK[kind]}`}
+    >
       {title !== undefined && <p className="font-bold">{title}</p>}
       {children}
     </div>
@@ -29,7 +42,7 @@ export function Problem({ error, title }: { error: unknown; title?: string }) {
   if (error === null || error === undefined) return null;
   const problem = problemFrom(error);
   return (
-    <Notice kind="alert" {...(title === undefined ? {} : { title })}>
+    <Notice kind="alert" isNews {...(title === undefined ? {} : { title })}>
       <p>{problem.message}</p>
       {problem.code === "INTERNAL" && problem.requestId !== null && (
         <p className="text-sm">Number of this error: {problem.requestId}</p>

@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-import { confirm, inspect, signIn } from "./people";
+import { confirm, inspect, signIn, test } from "./people";
 import { assignJudge, createHackathon, evaluate, submitProject, writeRubric } from "./story";
 
 const TITLE = "Doubtful Hack";
@@ -37,8 +37,8 @@ test("an invalid answer and an attempted influence both go to a judge", async ({
   await judge.getByLabel("Reason for this score").fill("Only evaluator B can be used, so I read it all.");
   await judge.getByRole("button", { name: "Decide", exact: true }).click();
   await judge.getByRole("dialog").getByRole("button", { name: "Decide", exact: true }).click();
-  await expect(judge.getByRole("alert").first()).toBeVisible();
-  await judge.keyboard.press("Escape");
+  await expect(judge.getByRole("dialog")).toBeHidden();
+  await expect(judge.getByRole("main")).toContainText("Impact has at most 24.5 marks.");
   await judge.getByRole("textbox", { name: "Impact", exact: true }).fill("20.2");
   await confirm(judge, "Decide");
   await expect(judge.getByRole("region", { name: "Result" })).toContainText("80.5");

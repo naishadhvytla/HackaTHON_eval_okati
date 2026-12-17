@@ -51,7 +51,7 @@ export function SignInForm() {
           value={password}
           onChange={(event) => setPassword(event.target.value)}
         />
-        {error !== null && <Notice kind="alert">{signInMessage(error)}</Notice>}
+        {error !== null && <Notice kind="alert" isNews>{signInMessage(error)}</Notice>}
         <Button type="submit" busy={isWorking && "Signing in…"}>
           Sign in
         </Button>

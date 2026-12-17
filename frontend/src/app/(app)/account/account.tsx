@@ -38,7 +38,7 @@ export function AccountPage() {
         action="Save changes"
         onSave={save}
       />
-      {isSaved && <Notice kind="good">Your changes are saved.</Notice>}
+      {isSaved && <Notice kind="good" isNews>Your changes are saved.</Notice>}
     </div>
   );
 }

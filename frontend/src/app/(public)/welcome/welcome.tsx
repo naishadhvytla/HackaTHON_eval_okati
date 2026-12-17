@@ -5,18 +5,19 @@ import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 
 import { api, type Schema } from "@/api/client";
-import { unwrap } from "@/api/problem";
+import { problemFrom, unwrap } from "@/api/problem";
 import { useAccount, useUserId } from "@/auth/session";
 import { Entry } from "@/components/entry";
 import { ProfileForm } from "@/components/profile-form";
 import { ButtonLink } from "@/components/ui/button";
+import { Problem } from "@/components/ui/notice";
 
 /** Where the link in the first email leads. The address is confirmed, the name still missing. */
 export function Welcome() {
   const router = useRouter();
   const queries = useQueryClient();
   const userId = useUserId();
-  const { data: account } = useAccount();
+  const { data: account, isPending, error } = useAccount();
 
   useEffect(() => {
     if (account !== undefined) router.replace("/home");
@@ -27,7 +28,7 @@ export function Welcome() {
     await queries.invalidateQueries({ queryKey: ["account"] });
   }
 
-  if (userId === undefined || account !== undefined) return null;
+  if (userId === undefined || account !== undefined || (userId !== null && isPending)) return null;
   if (userId === null) {
     return (
       <Entry title="Sign in to go on">
@@ -38,6 +39,9 @@ export function Welcome() {
         <ButtonLink href="/sign-in">Sign in</ButtonLink>
       </Entry>
     );
+  }
+  if (problemFrom(error).code !== "NOT_REGISTERED") {
+    return <Problem error={error} title="Your account did not load" />;
   }
   return (
     <Entry title="Who are you?">

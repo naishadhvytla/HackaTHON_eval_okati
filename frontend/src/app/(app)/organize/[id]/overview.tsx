@@ -7,11 +7,13 @@ import { api, type Schema } from "@/api/client";
 import { releaseResults, startEvaluations, submissionsQuery } from "@/api/organize";
 import { unwrap } from "@/api/problem";
 import { hackathonQuery, rubricsQuery } from "@/api/queries";
-import { Loading } from "@/components/page";
+import { NotLoaded } from "@/components/page";
+import { Pause } from "@/components/pause";
 import { ButtonLink } from "@/components/ui/button";
 import { Confirm } from "@/components/ui/confirm";
-import { Notice, Problem } from "@/components/ui/notice";
+import { Notice } from "@/components/ui/notice";
 import { moment } from "@/lib/dates";
+import { useNow } from "@/lib/use-now";
 import { SUBMISSION_STATES } from "@/lib/words";
 
 import { HackathonForm } from "../hackathon-form";
@@ -22,21 +24,24 @@ type Hackathon = Schema["HackathonView"];
 
 export function Overview({ id }: { id: string }) {
   const queries = useQueryClient();
+  const now = useNow();
+  const [isPaused, setIsPaused] = useState(false);
   const hackathon = useQuery(hackathonQuery(id));
   const rubrics = useQuery(rubricsQuery(id));
-  const submissions = useQuery(submissionsQuery(id));
-  if (hackathon.data === undefined || rubrics.isPending || submissions.isPending) {
-    return <Loading />;
-  }
-  const error = rubrics.error ?? submissions.error;
-  if (error !== null) return <Problem error={error} />;
+  const submissions = useQuery({
+    ...submissionsQuery(id),
+    ...(isPaused && { refetchInterval: false }),
+  });
+  if (hackathon.data === undefined) return <NotLoaded query={hackathon} />;
+  if (rubrics.data === undefined) return <NotLoaded query={rubrics} />;
+  if (submissions.data === undefined) return <NotLoaded query={submissions} />;
 
-  const { counts } = submissions.data!;
+  const { counts } = submissions.data;
   const step = nextStep({
     hackathon: hackathon.data,
-    hasApprovedRubric: rubrics.data!.rubrics.some((rubric) => rubric.state === "APPROVED"),
+    hasApprovedRubric: rubrics.data.rubrics.some((rubric) => rubric.state === "APPROVED"),
     counts,
-    now: new Date(),
+    now,
   });
 
   async function edit(details: Schema["HackathonDetails"]) {
@@ -47,6 +52,7 @@ export function Overview({ id }: { id: string }) {
       }),
     );
     queries.setQueryData(hackathonQuery(id).queryKey, changed);
+    await queries.invalidateQueries({ queryKey: ["hackathons"] });
   }
 
   return (
@@ -57,6 +63,7 @@ export function Overview({ id }: { id: string }) {
             What to do next
           </h2>
           <NextStep step={step} hackathon={hackathon.data} />
+          {step === "WAIT_FOR_EVALUATION" && <Pause isPaused={isPaused} onChange={setIsPaused} />}
         </section>
         <section aria-labelledby="counts">
           <h2 id="counts" className="mb-2 text-lg font-bold">
@@ -89,7 +96,10 @@ function NextStep({ step, hackathon }: { step: Step; hackathon: Hackathon }) {
   const queries = useQueryClient();
   const [message, setMessage] = useState<string | null>(null);
   const path = { hackathon_id: hackathon.id };
-  const refresh = () => queries.invalidateQueries({ queryKey: ["hackathon", hackathon.id] });
+  const refresh = async () => {
+    await queries.invalidateQueries({ queryKey: ["hackathon", hackathon.id] });
+    await queries.invalidateQueries({ queryKey: ["hackathons"] });
+  };
 
   async function move(to: "publish" | "close" | "complete") {
     await unwrap(api.POST(`/hackathons/{hackathon_id}/${to}`, { params: { path } }));
@@ -97,15 +107,22 @@ function NextStep({ step, hackathon }: { step: Step; hackathon: Hackathon }) {
   }
 
   async function start() {
-    const started = await startEvaluations(hackathon.id);
-    setMessage(`${started} evaluations have been started.`);
-    await refresh();
+    try {
+      const started = await startEvaluations(hackathon.id);
+      setMessage(`${started} evaluations have been started.`);
+    } finally {
+      // It goes in steps. If a later one fails, the earlier ones have happened all the same.
+      await refresh();
+    }
   }
 
   async function release() {
-    const { released, waiting } = await releaseResults(hackathon.id);
-    setMessage(`${released} results are released. ${waiting} still wait for something.`);
-    await refresh();
+    try {
+      const { released, waiting } = await releaseResults(hackathon.id);
+      setMessage(`${released} results are released. ${waiting} still wait for something.`);
+    } finally {
+      await refresh();
+    }
   }
 
   const closeEarly = (
@@ -209,7 +226,7 @@ function NextStep({ step, hackathon }: { step: Step; hackathon: Hackathon }) {
         </>
       )}
       {step === "DONE" && <p>This hackathon is completed. Scores can still be corrected.</p>}
-      {message !== null && <Notice kind="good">{message}</Notice>}
+      {message !== null && <Notice kind="good" isNews key={message}>{message}</Notice>}
     </div>
   );
 }

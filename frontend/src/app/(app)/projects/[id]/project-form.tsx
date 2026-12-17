@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Confirm } from "@/components/ui/confirm";
 import { Field, TextField } from "@/components/ui/field";
 import { Notice, Problem } from "@/components/ui/notice";
+import { announce } from "@/lib/announce";
 import { useWork } from "@/lib/use-work";
 
 type Project = Schema["SubmissionView"];
@@ -31,29 +32,40 @@ function draftOf(project: Project): Draft {
 export function ProjectForm({ project }: { project: Project }) {
   const queries = useQueryClient();
   const [draft, setDraft] = useState(() => draftOf(project));
-  // The version these texts come from. A newer one by a teammate must not be overwritten.
-  const [version, setVersion] = useState(project.updated_at);
-  const [isSaved, setIsSaved] = useState(false);
+  // What the server has of these texts, and since when. A newer version must not be overwritten.
+  const [stored, setStored] = useState({ draft, version: project.updated_at });
+  const [hasSaved, setHasSaved] = useState(false);
   const [hasAgreed, setHasAgreed] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const { isWorking, error, run } = useWork();
   const problem = error === null ? null : problemFrom(error);
   const path = { submission_id: project.id };
+  const isSaved = draft === stored.draft;
+  const isOlder = new Date(project.updated_at) > new Date(stored.version) && !isWorking;
+
+  function showNewVersion() {
+    const theirs = draftOf(project);
+    setDraft(theirs);
+    setStored({ draft: theirs, version: project.updated_at });
+    setHasSaved(false);
+  }
+  // Nothing was typed, so nothing can be lost: the form follows what the teammates do.
+  if (isOlder && isSaved) showNewVersion();
 
   async function store() {
-    const stored = await unwrap(
+    const answer = await unwrap(
       api.PUT("/submissions/{submission_id}", {
         params: { path },
-        body: { ...draft, based_on: version },
+        body: { ...draft, based_on: stored.version },
       }),
     );
-    setVersion(stored.updated_at);
-    queries.setQueryData(projectQuery(project.id).queryKey, stored);
+    setStored({ draft, version: answer.updated_at });
+    queries.setQueryData(projectQuery(project.id).queryKey, answer);
   }
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    setIsSaved(await run(store));
+    setHasSaved(await run(store));
   }
 
   /** What is on the screen is submitted, not what was saved last. */
@@ -66,6 +78,7 @@ export function ProjectForm({ project }: { project: Project }) {
           body: { consent: true },
         }),
       );
+      announce("Your project is submitted.");
       queries.setQueryData(projectQuery(project.id).queryKey, submitted);
       await queries.invalidateQueries({ queryKey: ["hackathon", project.hackathon_id] });
     });
@@ -77,7 +90,6 @@ export function ProjectForm({ project }: { project: Project }) {
     value: draft[name],
     error: problem?.messageFor(name),
     onChange: (event: { target: { value: string } }) => {
-      setIsSaved(false);
       setDraft({ ...draft, [name]: event.target.value });
     },
   });
@@ -139,7 +151,27 @@ export function ProjectForm({ project }: { project: Project }) {
         </label>
       </section>
       {problem !== null && <Problem error={problem} />}
-      {isSaved && <Notice kind="good">Your draft is saved.</Notice>}
+      {isSaved && hasSaved && (
+        <Notice kind="good" isNews>
+          Your draft is saved.
+        </Notice>
+      )}
+      {isOlder && !isSaved && (
+        <Notice kind="alert" isNews title="Somebody in your team has saved another version">
+          <p className="mb-3">
+            If you keep your text, saving replaces theirs. To compare the two, open this page in
+            another window first.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <Button look="plain" onClick={() => setStored({ ...stored, version: project.updated_at })}>
+              Keep my text
+            </Button>
+            <Button look="plain" onClick={showNewVersion}>
+              Show the new version
+            </Button>
+          </div>
+        </Notice>
+      )}
       <div className="flex flex-wrap items-start gap-3">
         <Confirm
           action="Submit the project"

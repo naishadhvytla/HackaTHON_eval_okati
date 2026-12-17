@@ -8,6 +8,7 @@ import { problemFrom, unwrap } from "@/api/problem";
 import { Confirm } from "@/components/ui/confirm";
 import { Field, TextField } from "@/components/ui/field";
 import { Problem } from "@/components/ui/notice";
+import { announce } from "@/lib/announce";
 import { isNumber, isSame, sum } from "@/lib/decimal";
 import { useWork } from "@/lib/use-work";
 
@@ -29,7 +30,9 @@ export function DecisionForm({ review }: { review: Schema["ReviewView"] }) {
   const given = review.criteria.map(({ criterion_id: id }) => scores[id] ?? "");
   const added = given.every(isNumber) ? sum(given) : null;
   const score = isDetailed ? (added ?? "") : total.trim();
-  const isLongEnough = reason.trim().length >= MIN_REASON;
+  // Spaces do not count more than once, as on the server.
+  const length = reason.trim().replace(/\s+/g, " ").length;
+  const isLongEnough = length >= MIN_REASON;
 
   async function decide() {
     await run(async () => {
@@ -45,6 +48,7 @@ export function DecisionForm({ review }: { review: Schema["ReviewView"] }) {
           },
         }),
       );
+      announce("Your decision is saved.");
       queries.setQueryData(["reviews", review.job_id], decided);
       await queries.invalidateQueries({ queryKey: ["reviews"], exact: true });
     });
@@ -111,7 +115,7 @@ export function DecisionForm({ review }: { review: Schema["ReviewView"] }) {
       )}
       <TextField
         label="Reason for this score"
-        hint={`At least ${MIN_REASON} characters (${reason.trim().length} so far). The team does not see it.`}
+        hint={`At least ${MIN_REASON} characters (${length} so far). The team does not see it.`}
         value={reason}
         onChange={(event) => setReason(event.target.value)}
         error={problem?.messageFor("justification")}

@@ -9,6 +9,8 @@ import { Problem } from "./notice";
 interface ConfirmProps {
   /** What the button says. The dialog's button says the same. */
   action: string;
+  /** Goes on with the name for screen readers, if the same button is there more than once. */
+  about?: string;
   busy: string;
   title: string;
   look?: "main" | "plain" | "danger";
@@ -20,7 +22,7 @@ interface ConfirmProps {
 
 /** A button for something that cannot be undone. It stays open and says why if it fails. */
 export function Confirm(props: ConfirmProps) {
-  const { action, busy, title, look = "main", disabled = false, children, onConfirm } = props;
+  const { action, about, busy, title, look = "main", disabled = false, children, onConfirm } = props;
   const [isOpen, setIsOpen] = useState(false);
   const [isWorking, setIsWorking] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -48,8 +50,14 @@ export function Confirm(props: ConfirmProps) {
       {/* Only the second press destroys something, so only that button is red. */}
       <Button look={look === "danger" ? "plain" : look} disabled={disabled} onClick={open}>
         {action}
+        {about !== undefined && (
+          <>
+            {" "}
+            <span className="sr-only">{about}</span>
+          </>
+        )}
       </Button>
-      <Dialog title={title} isOpen={isOpen} onClose={() => setIsOpen(false)}>
+      <Dialog title={title} isOpen={isOpen} isLocked={isWorking} onClose={() => setIsOpen(false)}>
         <div className="flex flex-col gap-4">
           {children}
           <Problem error={error} />

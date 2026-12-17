@@ -6,7 +6,8 @@ import { useRef, useState, type ReactNode } from "react";
 import { api, type Schema } from "@/api/client";
 import { unwrap } from "@/api/problem";
 import { projectQuery } from "@/api/queries";
-import { API_URL } from "@/lib/config";
+import { announce } from "@/lib/announce";
+import { API_URL, SUPABASE_URL } from "@/lib/config";
 import { useWork } from "@/lib/use-work";
 
 import { Button } from "./ui/button";
@@ -20,6 +21,14 @@ function size(bytes: number): string {
   return bytes < MEGABYTE
     ? `${Math.max(1, Math.round(bytes / 1024))} KB`
     : `${(bytes / MEGABYTE).toFixed(1)} MB`;
+}
+
+/** The files are either on our server or in the storage of Supabase. No link leads elsewhere. */
+export function downloadAddress(link: string): URL {
+  const address = new URL(link, API_URL);
+  const known = [API_URL, SUPABASE_URL].filter((url) => url !== "").map((url) => new URL(url).origin);
+  if (!known.includes(address.origin)) throw new Error("This is not one of our addresses.");
+  return address;
 }
 
 interface ProjectFilesProps {
@@ -37,12 +46,15 @@ export function ProjectFiles(props: ProjectFilesProps) {
   const picker = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState<string | null>(null);
   const { error, run } = useWork();
+  const isFull = project.files.length >= MOST_FILES;
   const refresh = () => queries.invalidateQueries({ queryKey: projectQuery(project.id).queryKey });
 
   async function upload(chosen: FileList | null) {
+    if (uploading !== null) return;
     onUploading?.(true);
     for (const file of Array.from(chosen ?? [])) {
       setUploading(file.name);
+      announce(`Uploading ${file.name}`);
       const isDone = await run(async () => {
         const form = new FormData();
         form.append("file", file);
@@ -54,6 +66,7 @@ export function ProjectFiles(props: ProjectFilesProps) {
           }),
         );
         await refresh();
+        announce(`${file.name} is uploaded.`);
       });
       if (!isDone) break;
     }
@@ -69,7 +82,7 @@ export function ProjectFiles(props: ProjectFilesProps) {
       }),
     );
     // The answer is always a download, so this page stays where it is.
-    window.location.assign(new URL(url, API_URL));
+    window.location.assign(downloadAddress(url));
   }
 
   async function remove(fileId: string) {
@@ -97,12 +110,14 @@ export function ProjectFiles(props: ProjectFilesProps) {
             </span>
             {file.name !== null && (
               <Button look="text" onClick={() => run(() => open(file.id))}>
-                Download<span className="sr-only"> {file.name}</span>
+                Download{" "}
+                <span className="sr-only">{file.name}</span>
               </Button>
             )}
             {canChange && (
               <Confirm
                 action="Delete"
+                about={file.name ?? "this file"}
                 busy="Deleting…"
                 title={`Delete ${file.name ?? "this file"}?`}
                 look="plain"
@@ -123,15 +138,21 @@ export function ProjectFiles(props: ProjectFilesProps) {
             multiple
             accept=".pdf,.docx,.pptx,.md,.markdown"
             className="peer sr-only"
-            disabled={uploading !== null || project.files.length >= MOST_FILES}
+            disabled={isFull}
+            aria-disabled={uploading !== null || undefined}
             onChange={(event) => void upload(event.target.files)}
           />
           <label
             htmlFor="file-picker"
-            className="inline-flex min-h-11 cursor-pointer items-center rounded-md border-2 border-line bg-white px-5 py-2 font-semibold peer-focus-visible:outline-3 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-reading-a peer-disabled:cursor-not-allowed peer-disabled:opacity-55 hover:bg-field"
+            className="inline-flex min-h-11 cursor-pointer items-center rounded-md border-2 border-line bg-white px-5 py-2 font-semibold peer-focus-visible:outline-3 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-reading-a peer-disabled:cursor-not-allowed peer-disabled:opacity-55 peer-aria-disabled:cursor-wait peer-aria-disabled:opacity-55 hover:bg-field"
           >
             {uploading === null ? "Upload files" : `Uploading ${uploading}…`}
           </label>
+          {isFull && (
+            <p className="mt-2 text-sm">
+              You have {MOST_FILES} of {MOST_FILES} files. Delete one to upload another.
+            </p>
+          )}
         </div>
       )}
       <Problem error={error} />

@@ -6,7 +6,7 @@ type FieldProblem = components["schemas"]["FieldProblem"];
 /** Why a request did not work, in words for the person. */
 export class ApiProblem extends Error {
   constructor(
-    readonly code: ErrorCode | "UNREACHABLE",
+    readonly code: ErrorCode | "UNREACHABLE" | "UNEXPECTED",
     readonly status: number,
     message: string,
     readonly fields: readonly FieldProblem[] = [],
@@ -24,6 +24,14 @@ export class ApiProblem extends Error {
 
 export function problemFrom(error: unknown): ApiProblem {
   if (error instanceof ApiProblem) return error;
+  // This is how a browser reports that a request did not get through.
+  if (!(error instanceof TypeError)) {
+    return new ApiProblem(
+      "UNEXPECTED",
+      0,
+      "Something went wrong on this page. Load it again and try once more.",
+    );
+  }
   return new ApiProblem(
     "UNREACHABLE",
     0,

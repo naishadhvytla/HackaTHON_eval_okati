@@ -6,6 +6,9 @@ import { useState, type ReactNode } from "react";
 import { problemFrom } from "@/api/problem";
 import { SessionProvider } from "@/auth/session";
 
+import { Announcer } from "./announcer";
+import { FocusKeeper } from "./focus-keeper";
+
 const MOST_RETRIES = 2;
 
 function makeClient(): QueryClient {
@@ -27,6 +30,8 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={client}>
       <SessionProvider>{children}</SessionProvider>
+      <Announcer />
+      <FocusKeeper />
     </QueryClientProvider>
   );
 }

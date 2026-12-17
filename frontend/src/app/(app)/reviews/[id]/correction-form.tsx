@@ -8,6 +8,7 @@ import { problemFrom, unwrap } from "@/api/problem";
 import { Confirm } from "@/components/ui/confirm";
 import { Field, TextField } from "@/components/ui/field";
 import { Problem } from "@/components/ui/notice";
+import { announce } from "@/lib/announce";
 import { isNumber } from "@/lib/decimal";
 import { useWork } from "@/lib/use-work";
 
@@ -29,6 +30,7 @@ export function CorrectionForm({ review }: { review: Schema["ReviewView"] }) {
       ),
     );
     if (isDone) {
+      announce("The score is corrected.");
       await queries.invalidateQueries({ queryKey: ["reviews", review.job_id] });
       await queries.invalidateQueries({ queryKey: ["hackathon"] });
     }

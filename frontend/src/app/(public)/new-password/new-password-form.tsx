@@ -49,7 +49,7 @@ export function NewPasswordForm() {
           value={password}
           onChange={(event) => setPassword(event.target.value)}
         />
-        {error !== null && <Notice kind="alert">{signInMessage(error)}</Notice>}
+        {error !== null && <Notice kind="alert" isNews>{signInMessage(error)}</Notice>}
         <Button type="submit" disabled={userId === undefined} busy={isWorking && "Saving…"}>
           Save the new password
         </Button>

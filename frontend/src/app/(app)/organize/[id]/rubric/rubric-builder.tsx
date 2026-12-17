@@ -39,8 +39,11 @@ interface RubricBuilderProps {
 export function RubricBuilder(props: RubricBuilderProps) {
   const { hackathonId, start, draft, onChange, onApproved } = props;
   const [criteria, setCriteria] = useState<Keyed[]>(() => (start?.criteria ?? []).map(keyed));
+  // What the server has: the version with its fingerprint, and the criteria it was made from.
   const [saved, setSaved] = useState(draft);
-  const [isSaved, setIsSaved] = useState(true);
+  const [savedCriteria, setSavedCriteria] = useState(draft === undefined ? null : criteria);
+  const [hasSaved, setHasSaved] = useState(false);
+  const isSaved = criteria === savedCriteria;
   const { isWorking, error, run } = useWork();
   const problem = error === null ? null : problemFrom(error);
 
@@ -48,18 +51,13 @@ export function RubricBuilder(props: RubricBuilderProps) {
   const total = marks.every(isNumber) ? sum(marks) : null;
   const isFull = total !== null && isSame(total, FULL);
 
-  function change(next: Keyed[]) {
-    setIsSaved(false);
-    setCriteria(next);
-  }
-
   function edit(key: number, part: Partial<Criterion>) {
-    change(criteria.map((one) => (one.key === key ? { ...one, ...part } : one)));
+    setCriteria(criteria.map((one) => (one.key === key ? { ...one, ...part } : one)));
   }
 
   function add() {
     const empty = { criterion_id: freeId(criteria), name: "", description: "", max_marks: "", bands: [] };
-    change([...criteria, keyed(empty)]);
+    setCriteria([...criteria, keyed(empty)]);
   }
 
   async function save() {
@@ -79,9 +77,11 @@ export function RubricBuilder(props: RubricBuilderProps) {
         }),
       );
       setSaved(stored);
+      // Only what was sent is saved, not what was typed meanwhile.
+      setSavedCriteria(criteria);
       await onChange();
     });
-    setIsSaved(isDone);
+    setHasSaved(isDone);
   }
 
   async function approve() {
@@ -104,11 +104,16 @@ export function RubricBuilder(props: RubricBuilderProps) {
         </h2>
         <p>The marks of all criteria must add up to exactly 100.</p>
       </div>
-      <ol className="flex flex-col gap-4">
+      <div className="flex flex-col gap-4">
         {criteria.map((criterion, index) => {
           const at = (name: string) => problem?.messageFor(`criteria.${index}.${name}`);
           return (
-            <li key={criterion.key} className="flex flex-col gap-4 rounded-lg bg-field p-5">
+            <div
+              key={criterion.key}
+              role="group"
+              aria-label={`Criterion ${index + 1}`}
+              className="flex flex-col gap-4 rounded-lg bg-field p-5"
+            >
               <div className="grid gap-4 sm:grid-cols-[1fr_7rem_7rem]">
                 <Field
                   label="Criterion"
@@ -147,28 +152,28 @@ export function RubricBuilder(props: RubricBuilderProps) {
               <div>
                 <Button
                   look="plain"
-                  onClick={() => change(criteria.filter((one) => one.key !== criterion.key))}
+                  onClick={() => setCriteria(criteria.filter((one) => one.key !== criterion.key))}
                 >
                   Remove this criterion
                   <span className="sr-only">: {criterion.name || `number ${index + 1}`}</span>
                 </Button>
               </div>
-            </li>
+            </div>
           );
         })}
-      </ol>
+      </div>
       <div>
         <Button look="plain" onClick={add}>
           Add a criterion
         </Button>
       </div>
       <p aria-live="polite" className="text-lg">
-        Total: <strong>{total ?? "some marks are missing"}</strong>
+        Total: <strong>{total ?? "some marks are missing or are not numbers"}</strong>
         {total !== null && !isFull && " of 100"}
       </p>
       {problem !== null && <Problem error={problem} />}
       <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={save} disabled={isSaved} busy={isWorking && "Saving…"}>
+        <Button onClick={save} busy={isWorking && "Saving…"}>
           Save the draft
         </Button>
         <Confirm
@@ -185,6 +190,11 @@ export function RubricBuilder(props: RubricBuilderProps) {
           </p>
         </Confirm>
       </div>
+      {isSaved && hasSaved && (
+        <Notice kind="good" isNews>
+          The draft is saved.
+        </Notice>
+      )}
       {isFull && !isSaved && <Notice>Save the draft before you approve it.</Notice>}
     </section>
   );
@@ -207,7 +217,12 @@ function Bands({ bands, messageFor, onChange }: BandsProps) {
       </summary>
       <div className="mt-3 flex flex-col gap-3">
         {bands.map((band, index) => (
-          <div key={index} className="grid gap-3 sm:grid-cols-[10rem_1fr_auto] sm:items-end">
+          <div
+            key={index}
+            role="group"
+            aria-label={`Level ${index + 1}`}
+            className="grid gap-3 sm:grid-cols-[10rem_1fr_auto] sm:items-end"
+          >
             <Field
               label="Level"
               value={band.label}
@@ -221,7 +236,8 @@ function Bands({ bands, messageFor, onChange }: BandsProps) {
               onChange={(event) => edit(index, { description: event.target.value })}
             />
             <Button look="plain" onClick={() => onChange(bands.filter((_, at) => at !== index))}>
-              Remove<span className="sr-only"> level {band.label || index + 1}</span>
+              Remove{" "}
+                <span className="sr-only">level {band.label || index + 1}</span>
             </Button>
           </div>
         ))}

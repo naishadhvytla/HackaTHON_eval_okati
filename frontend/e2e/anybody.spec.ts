@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-import { inspect } from "./people";
+import { inspect, test } from "./people";
 
 test.describe("pages that need no account", () => {
   for (const [path, name] of [

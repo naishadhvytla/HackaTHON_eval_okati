@@ -4,14 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 
 import { api } from "@/api/client";
 import { unwrap } from "@/api/problem";
-import { Loading, Written } from "@/components/page";
-import { Problem } from "@/components/ui/notice";
+import { NotLoaded, Written } from "@/components/page";
 
 const MISSING = "No feedback available";
 
 /** What the team may know after the release (DEC-109). */
 export function Result({ projectId }: { projectId: string }) {
-  const { data, error, isPending } = useQuery({
+  const query = useQuery({
     queryKey: ["project", projectId, "result"],
     queryFn: () =>
       unwrap(
@@ -20,8 +19,8 @@ export function Result({ projectId }: { projectId: string }) {
         }),
       ),
   });
-  if (isPending) return <Loading />;
-  if (error !== null) return <Problem error={error} title="The result did not load" />;
+  const { data } = query;
+  if (data === undefined) return <NotLoaded query={query} title="The result did not load" />;
   return (
     <div className="mb-12 flex flex-col gap-10">
       <section aria-label="Score" className="rounded-lg bg-human-field p-6">

@@ -23,8 +23,8 @@ export async function writeRubric(organizer: Page): Promise<void> {
     ["Impact", "24.5"],
   ].entries()) {
     await organizer.getByRole("button", { name: "Add a criterion" }).click();
-    await organizer.getByLabel("Criterion").nth(index).fill(name!);
-    await organizer.getByLabel("Marks").nth(index).fill(marks!);
+    await organizer.getByRole("textbox", { name: "Criterion", exact: true }).nth(index).fill(name!);
+    await organizer.getByRole("textbox", { name: "Marks" }).nth(index).fill(marks!);
   }
   await expect(organizer.getByText("Total: 100")).toBeVisible();
   await expect(organizer.getByRole("button", { name: "Approve this version" })).toBeDisabled();

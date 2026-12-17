@@ -7,11 +7,12 @@ import { useState } from "react";
 import { api, type Schema } from "@/api/client";
 import { submissionsQuery } from "@/api/organize";
 import { unwrap } from "@/api/problem";
-import { Loading } from "@/components/page";
+import { NotLoaded } from "@/components/page";
+import { Pause } from "@/components/pause";
 import { Button } from "@/components/ui/button";
 import { Confirm } from "@/components/ui/confirm";
 import { Choice } from "@/components/ui/field";
-import { Notice, Problem } from "@/components/ui/notice";
+import { Notice } from "@/components/ui/notice";
 import { SUBMISSION_STATES, WAITING_FOR } from "@/lib/words";
 
 import { AssignJudge } from "./assign-judge";
@@ -24,12 +25,13 @@ const NEEDS_JUDGE = ["JUDGE", "SPOT_CHECK"];
 export function Submissions({ hackathonId }: { hackathonId: string }) {
   const [state, setState] = useState<State | "">("");
   const [page, setPage] = useState(1);
+  const [isPaused, setIsPaused] = useState(false);
   const list = useQuery({
     ...submissionsQuery(hackathonId, { ...(state === "" ? {} : { state }), page }),
     placeholderData: keepPreviousData,
+    ...(isPaused && { refetchInterval: false }),
   });
-  if (list.isPending) return <Loading />;
-  if (list.error !== null) return <Problem error={list.error} title="The list did not load" />;
+  if (list.data === undefined) return <NotLoaded query={list} title="The list did not load" />;
 
   const { submissions, counts, has_more: hasMore } = list.data;
   const waitsForDraw = submissions.some((row) => row.waiting_for === "SPOT_CHECK_DRAW");
@@ -53,6 +55,11 @@ export function Submissions({ hackathonId }: { hackathonId: string }) {
           ))}
         </Choice>
       </div>
+      {(counts.UNDER_EVALUATION ?? 0) > 0 && (
+        <div>
+          <Pause isPaused={isPaused} onChange={setIsPaused} />
+        </div>
+      )}
       {submissions.length === 0 ? (
         <p>There is no project here.</p>
       ) : (

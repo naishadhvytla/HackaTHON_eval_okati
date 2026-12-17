@@ -6,11 +6,12 @@ import { useState, type FormEvent } from "react";
 import { api, type Schema } from "@/api/client";
 import { judgesQuery } from "@/api/organize";
 import { unwrap } from "@/api/problem";
-import { Loading } from "@/components/page";
+import { NotLoaded } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Choice } from "@/components/ui/field";
 import { Problem } from "@/components/ui/notice";
+import { announce } from "@/lib/announce";
 import { useWork } from "@/lib/use-work";
 
 interface AssignJudgeProps {
@@ -24,7 +25,8 @@ export function AssignJudge({ hackathonId, row }: AssignJudgeProps) {
     <>
       <Button look="text" onClick={() => setIsOpen(true)}>
         {row.judge === null ? "Assign a judge" : "Change"}
-        <span className="sr-only"> for {row.team}</span>
+        {" "}
+                <span className="sr-only">for {row.team}</span>
       </Button>
       <Dialog title={`Judge for ${row.team}`} isOpen={isOpen} onClose={() => setIsOpen(false)}>
         <ChooseJudge hackathonId={hackathonId} row={row} onDone={() => setIsOpen(false)} />
@@ -50,11 +52,13 @@ function ChooseJudge({ hackathonId, row, onDone }: AssignJudgeProps & { onDone: 
       );
       await queries.invalidateQueries({ queryKey: ["hackathon", hackathonId, "submissions"] });
     });
-    if (isDone) onDone();
+    if (isDone) {
+      announce(`The judge for ${row.team} is assigned.`);
+      onDone();
+    }
   }
 
-  if (judges.isPending) return <Loading />;
-  if (judges.error !== null) return <Problem error={judges.error} />;
+  if (judges.data === undefined) return <NotLoaded query={judges} />;
   if (judges.data.judges.length === 0) {
     return <p>Nobody has the role of a judge yet. An administrator can give it.</p>;
   }

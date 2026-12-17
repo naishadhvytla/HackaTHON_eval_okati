@@ -32,8 +32,11 @@ export function Guard({ roles, children }: { roles?: readonly Role[]; children: 
     else if (isMissing) router.replace("/welcome");
   }, [userId, isMissing, router]);
 
-  if (typeof userId !== "string" || account.isPending || isMissing) return <Waiting />;
-  if (account.isError) return <Problem error={account.error} title="Your account did not load" />;
+  if (typeof userId !== "string" || isMissing) return <Waiting />;
+  if (account.data === undefined) {
+    if (account.error === null) return <Waiting />;
+    return <Problem error={account.error} title="Your account did not load" />;
+  }
   if (roles !== undefined && !roles.some((role) => account.data.roles.includes(role))) {
     return (
       <div className="py-8">

@@ -5,9 +5,8 @@ import { useState } from "react";
 
 import type { Schema } from "@/api/client";
 import { hackathonQuery, rubricsQuery } from "@/api/queries";
-import { Loading, State } from "@/components/page";
+import { NotLoaded, State } from "@/components/page";
 import { Button } from "@/components/ui/button";
-import { Problem } from "@/components/ui/notice";
 import { moment } from "@/lib/dates";
 
 import { RubricBuilder } from "./rubric-builder";
@@ -25,8 +24,8 @@ export function RubricPage({ hackathonId }: { hackathonId: string }) {
   const hackathon = useQuery(hackathonQuery(hackathonId));
   const rubrics = useQuery(rubricsQuery(hackathonId));
   const [isChanging, setIsChanging] = useState(false);
-  if (rubrics.isPending || hackathon.data === undefined) return <Loading />;
-  if (rubrics.error !== null) return <Problem error={rubrics.error} />;
+  if (hackathon.data === undefined) return <NotLoaded query={hackathon} />;
+  if (rubrics.data === undefined) return <NotLoaded query={rubrics} />;
 
   const versions = rubrics.data.rubrics;
   const draft = versions.find((rubric) => rubric.state === "DRAFT");
@@ -41,7 +40,6 @@ export function RubricPage({ hackathonId }: { hackathonId: string }) {
       {!isFixed &&
         (draft !== undefined || approved === undefined || isChanging ? (
           <RubricBuilder
-            key={draft?.id ?? "new"}
             hackathonId={hackathonId}
             start={draft ?? approved}
             draft={draft}

@@ -1,8 +1,9 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Gauge, distance } from "@/components/gauge";
+import { announce } from "@/lib/announce";
 import { isAbove } from "@/lib/decimal";
 
 const THRESHOLD = "5.00";
@@ -13,7 +14,17 @@ export function TryTheRule() {
   const [b, setB] = useState("85");
   const id = useId();
   const d = distance(a, b);
-  const needsJudge = isAbove(d, THRESHOLD);
+  const verdict = isAbove(d, THRESHOLD)
+    ? "That is more than 5, so a judge decides."
+    : "That is at most 5, so the score can be their average.";
+  const last = useRef(d);
+  useEffect(() => {
+    if (last.current === d) return;
+    last.current = d;
+    // Once the slider rests, not at every step.
+    const timer = setTimeout(() => announce(`${d} marks apart. ${verdict}`), 700);
+    return () => clearTimeout(timer);
+  }, [d, verdict]);
   return (
     <div className="rounded-lg bg-field p-4 sm:p-8">
       <Gauge a={a} b={b} d={d} threshold={THRESHOLD} />
@@ -40,11 +51,8 @@ export function TryTheRule() {
             />
           </div>
         ))}
-        <p aria-live="polite" className="text-lg">
-          <strong>{d} marks apart.</strong>{" "}
-          {needsJudge
-            ? "That is more than 5, so a judge decides."
-            : "That is at most 5, so the score can be their average."}
+        <p className="text-lg">
+          <strong>{d} marks apart.</strong> {verdict}
         </p>
       </div>
     </div>

@@ -1,7 +1,7 @@
-import { screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-import { answer, refusal, renderPage } from "../../tests/person";
+import { answer, refetch, refusal, renderPage } from "../../tests/person";
 
 import { Guard } from "./guard";
 
@@ -76,5 +76,19 @@ describe("who may see a page", () => {
     renderPage(<Guard>content</Guard>);
     expect((await screen.findByRole("alert")).textContent).toContain("not available");
     expect(screen.queryByText("content")).toBeNull();
+  });
+
+  test("a page stays open when the connection breaks for a moment", async () => {
+    get.mockResolvedValueOnce(answer(STUDENT));
+    const client = new reactQuery.QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <reactQuery.QueryClientProvider client={client}>
+        <Guard>content</Guard>
+      </reactQuery.QueryClientProvider>,
+    );
+    await screen.findByText("content");
+    get.mockResolvedValue(refusal("UNAVAILABLE", "Not available.", 503));
+    await refetch(client);
+    expect(screen.getByText("content")).toBeDefined();
   });
 });

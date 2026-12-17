@@ -38,7 +38,7 @@ export function People() {
     setSearch({ ...search, text: typed, page: 1 });
   }
 
-  async function refresh(done: string | null) {
+  async function refresh(done: string) {
     setMessage(done);
     await queries.invalidateQueries({ queryKey: ["people"] });
     await queries.invalidateQueries({ queryKey: ["account"] });
@@ -76,7 +76,7 @@ export function People() {
         </Choice>
         <Button type="submit">Search</Button>
       </form>
-      {message !== null && <Notice kind="good">{message}</Notice>}
+      {message !== null && <Notice kind="good" isNews key={message}>{message}</Notice>}
       {people.isPending && <Loading />}
       <Problem error={people.error} title="The list did not load" />
       {people.data?.people.length === 0 && <p>Nobody matches this search.</p>}
@@ -109,7 +109,7 @@ export function People() {
 
 interface PersonRowProps {
   person: Person;
-  onChange: (message: string | null) => Promise<void>;
+  onChange: (message: string) => Promise<void>;
 }
 
 function PersonRow({ person, onChange }: PersonRowProps) {
@@ -122,7 +122,11 @@ function PersonRow({ person, onChange }: PersonRowProps) {
         ? api.PUT("/admin/users/{user_id}/roles/{role}", options)
         : api.DELETE("/admin/users/{user_id}/roles/{role}", options),
     );
-    await onChange(null);
+    await onChange(
+      isGranted
+        ? `${person.display_name} has this role now: ${ROLE_NAMES[role]}.`
+        : `${person.display_name} no longer has this role: ${ROLE_NAMES[role]}.`,
+    );
   }
 
   async function remove() {
@@ -164,6 +168,7 @@ function PersonRow({ person, onChange }: PersonRowProps) {
             <Confirm
               key={role}
               action={label}
+              about={`for ${person.display_name}`}
               busy="Saving…"
               title={
                 hasRole
@@ -179,6 +184,7 @@ function PersonRow({ person, onChange }: PersonRowProps) {
         })}
         <Confirm
           action="Delete the account"
+          about={`of ${person.display_name}`}
           busy="Deleting…"
           title={`Delete the account of ${person.display_name}?`}
           look="danger"

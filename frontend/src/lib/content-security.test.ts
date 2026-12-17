@@ -24,7 +24,7 @@ describe("the content security policy", () => {
   });
 
   test("leaves out an address that is not set", () => {
-    const policy = contentSecurityPolicy({ nonce: "n", connectTo: [undefined, ""], isDevelopment: false });
+    const policy = contentSecurityPolicy({ nonce: "n", connectTo: ["", ""], isDevelopment: false });
     expect(policy).toContain("connect-src 'self';");
   });
 });

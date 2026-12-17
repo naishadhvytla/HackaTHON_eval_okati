@@ -15,6 +15,7 @@ import secrets
 import tempfile
 from pathlib import Path
 from typing import Final
+from urllib.parse import urlsplit
 
 import httpx
 import uvicorn
@@ -55,6 +56,14 @@ PEOPLE: Final[tuple[tuple[str, str, tuple[Role, ...]], ...]] = (
     ("asha@demo.test", "Asha Rao", ()),
     ("ben@demo.test", "Ben Li", ()),
 )
+
+
+def only_this_computer(page: str) -> str:
+    """Everybody may know the password, so nobody else may reach the demo."""
+    if urlsplit(page).hostname not in {"localhost", "127.0.0.1"}:
+        msg = f"The demo system is for pages on this computer only, not for {page!r}."
+        raise SystemExit(msg)
+    return page
 
 
 def _url(database: str) -> URL:
@@ -174,6 +183,7 @@ async def _serve(folder: Path) -> None:
 
 
 def main() -> None:
+    only_this_computer(PAGE)
     configure_logging()
     asyncio.run(_recreate())
     _migrate()

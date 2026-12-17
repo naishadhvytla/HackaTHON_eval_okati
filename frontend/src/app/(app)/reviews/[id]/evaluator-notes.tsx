@@ -1,5 +1,6 @@
 import type { Schema } from "@/api/client";
 import { Written } from "@/components/page";
+import { checkInWords } from "@/lib/reasons";
 
 type Evaluation = Schema["EvaluationView"];
 
@@ -42,7 +43,7 @@ function One({ name, evaluation }: { name: string; evaluation: Evaluation }) {
       </div>
       {evaluation.failed_gates.map((gate) => (
         <p key={gate.name} className="text-sm">
-          <strong>Failed check: {gate.name}.</strong> {[...gate.reasons, ...gate.details].join("; ")}
+          <strong>Failed: {checkInWords(gate.name)}.</strong> {[...gate.reasons, ...gate.details].join("; ")}
         </p>
       ))}
       {evaluation.overall_feedback !== null && <Written>{evaluation.overall_feedback}</Written>}

@@ -3,20 +3,22 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { hackathonQuery, rubricsQuery } from "@/api/queries";
-import { Loading, PageHead, Written } from "@/components/page";
-import { Notice, Problem } from "@/components/ui/notice";
+import { NotLoaded, PageHead, Written } from "@/components/page";
+import { Notice } from "@/components/ui/notice";
 import { moment, timeLeft } from "@/lib/dates";
+import { useNow } from "@/lib/use-now";
 import { HACKATHON_STATES } from "@/lib/words";
 
 import { YourTeam } from "./your-team";
 
 export function HackathonPage({ id }: { id: string }) {
-  const { data: hackathon, error, isPending } = useQuery(hackathonQuery(id));
-  if (isPending) return <Loading />;
-  if (error !== null) return <Problem error={error} />;
+  const now = useNow();
+  const query = useQuery(hackathonQuery(id));
+  const hackathon = query.data;
+  if (hackathon === undefined) return <NotLoaded query={query} />;
 
   const deadline = hackathon.submission_deadline;
-  const left = deadline === null ? null : timeLeft(deadline, new Date());
+  const left = deadline === null ? null : timeLeft(deadline, now);
   const isOpen = hackathon.state === "PUBLISHED" && left !== null;
   return (
     <>

@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { auth } from "@/auth/client";
 import { useAccount, type Role } from "@/auth/session";
+import { IS_DEMO } from "@/lib/config";
 
+import { Connection } from "./connection";
 import { Mark } from "./mark";
 
 interface Section {
@@ -29,12 +31,9 @@ const LINK = "rounded-md px-3 py-2 font-semibold hover:bg-field-strong aria-[cur
 export function Shell({ children }: { children: ReactNode }) {
   const { data: account } = useAccount();
   const pathname = usePathname();
-  const router = useRouter();
 
-  async function signOut() {
-    await auth().signOut();
-    router.replace("/");
-  }
+  // The guard of the page sends everybody away who is not signed in any more.
+  const signOut = () => auth().signOut();
 
   const isHere = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
   return (
@@ -46,6 +45,11 @@ export function Shell({ children }: { children: ReactNode }) {
         Skip to the content
       </a>
       <header className="bg-field">
+        {IS_DEMO && (
+          <p className="bg-ink px-4 py-2 text-center text-sm text-white">
+            Demo with made-up data. The evaluators follow a script; no AI reads anything here.
+          </p>
+        )}
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-8">
           <Link href="/" className="flex items-center gap-2 text-lg font-bold no-underline">
             <Mark />
@@ -83,7 +87,8 @@ export function Shell({ children }: { children: ReactNode }) {
           )}
         </div>
       </header>
-      <main id="content" tabIndex={-1} className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-8">
+      <main id="content" tabIndex={-1} className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 focus:outline-none sm:px-8">
+        <Connection />
         {children}
       </main>
     </>

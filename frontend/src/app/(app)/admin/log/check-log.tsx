@@ -57,7 +57,7 @@ function Answer({ checked }: { checked: Checked }) {
   if (checked.is_intact) {
     return (
       <div className="mt-4">
-        <Notice kind="good" title={`All ${checked.checked} entries are as they were written.`}>
+        <Notice kind="good" isNews title={`All ${checked.checked} entries are as they were written.`}>
           <p>Keep this anchor somewhere else, for example in a document on your computer:</p>
           <p className="text-sm break-all select-all">{checked.anchor}</p>
         </Notice>
@@ -66,7 +66,7 @@ function Answer({ checked }: { checked: Checked }) {
   }
   return (
     <div className="mt-4">
-      <Notice kind="alert" title="The log was changed.">
+      <Notice kind="alert" isNews title="The log was changed.">
         <ul className="list-disc pl-5">
           {checked.first_bad_sequence !== null && (
             <li>Entry {checked.first_bad_sequence} is the first that does not fit.</li>

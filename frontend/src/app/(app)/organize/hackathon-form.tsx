@@ -7,7 +7,7 @@ import { problemFrom } from "@/api/problem";
 import { Button } from "@/components/ui/button";
 import { Field, TextField } from "@/components/ui/field";
 import { Notice, Problem } from "@/components/ui/notice";
-import { fromField, toField } from "@/lib/local-time";
+import { changedTime, toField } from "@/lib/local-time";
 import { useWork } from "@/lib/use-work";
 
 type Details = Schema["HackathonDetails"];
@@ -15,10 +15,12 @@ type Details = Schema["HackathonDetails"];
 interface HackathonFormProps {
   hackathon?: Schema["HackathonView"];
   action: string;
+  /** After saving, while another page opens. */
+  isLeaving?: boolean;
   onSave: (details: Details) => Promise<unknown>;
 }
 
-export function HackathonForm({ hackathon, action, onSave }: HackathonFormProps) {
+export function HackathonForm({ hackathon, action, isLeaving = false, onSave }: HackathonFormProps) {
   const [values, setValues] = useState({
     title: hackathon?.title ?? "",
     description: hackathon?.description ?? "",
@@ -29,25 +31,27 @@ export function HackathonForm({ hackathon, action, onSave }: HackathonFormProps)
     max_team_size: String(hackathon?.max_team_size ?? 4),
     budget_cap: hackathon?.budget_cap ?? "",
   });
-  const [isSaved, setIsSaved] = useState(false);
+  const [saved, setSaved] = useState<typeof values | null>(null);
   const { isWorking, error, run } = useWork();
   const problem = error === null ? null : problemFrom(error);
   const isClosed = hackathon !== undefined && !["DRAFT", "PUBLISHED"].includes(hackathon.state);
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    setIsSaved(
-      await run(() =>
-        onSave({
-          ...values,
-          starts_at: fromField(values.starts_at),
-          submission_deadline: fromField(values.submission_deadline),
-          min_team_size: Number(values.min_team_size),
-          max_team_size: Number(values.max_team_size),
-          budget_cap: values.budget_cap === "" ? null : values.budget_cap,
-        }),
-      ),
+    const isDone = await run(() =>
+      onSave({
+        ...values,
+        starts_at: changedTime(values.starts_at, hackathon?.starts_at ?? null),
+        submission_deadline: changedTime(
+          values.submission_deadline,
+          hackathon?.submission_deadline ?? null,
+        ),
+        min_team_size: Number(values.min_team_size),
+        max_team_size: Number(values.max_team_size),
+        budget_cap: values.budget_cap === "" ? null : values.budget_cap,
+      }),
     );
+    if (isDone) setSaved(values);
   }
 
   const field = (name: keyof typeof values) => ({
@@ -55,7 +59,6 @@ export function HackathonForm({ hackathon, action, onSave }: HackathonFormProps)
     error: problem?.messageFor(name),
     disabled: isClosed && name !== "budget_cap",
     onChange: (event: { target: { value: string } }) => {
-      setIsSaved(false);
       setValues({ ...values, [name]: event.target.value });
     },
   });
@@ -94,9 +97,13 @@ export function HackathonForm({ hackathon, action, onSave }: HackathonFormProps)
         {...field("budget_cap")}
       />
       {problem !== null && <Problem error={problem} />}
-      {isSaved && <Notice kind="good">Saved.</Notice>}
+      {saved === values && (
+        <Notice kind="good" isNews>
+          Saved.
+        </Notice>
+      )}
       <div>
-        <Button type="submit" busy={isWorking && "Saving…"}>
+        <Button type="submit" busy={(isWorking || isLeaving) && "Saving…"}>
           {action}
         </Button>
       </div>

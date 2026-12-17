@@ -1,5 +1,9 @@
+"use client";
+
 import Link from "next/link";
-import type { ComponentProps } from "react";
+import { useEffect, type ComponentProps, type MouseEvent } from "react";
+
+import { announce } from "@/lib/announce";
 
 const LOOK = {
   main: "bg-ink px-5 text-white hover:bg-reading-a",
@@ -10,7 +14,8 @@ const LOOK = {
 
 const BASE =
   "inline-flex min-h-11 items-center justify-center gap-2 rounded-md py-2 font-semibold " +
-  "transition-colors disabled:cursor-not-allowed disabled:opacity-55 aria-disabled:opacity-55";
+  "transition-colors disabled:cursor-not-allowed disabled:opacity-55 " +
+  "aria-disabled:cursor-wait aria-disabled:opacity-55";
 
 type Look = keyof typeof LOOK;
 
@@ -20,16 +25,30 @@ interface ButtonProps extends ComponentProps<"button"> {
   busy?: string | false;
 }
 
-export function Button({ look = "main", busy = false, children, className, ...rest }: ButtonProps) {
+export function Button(props: ButtonProps) {
+  const { look = "main", busy = false, children, className, onClick, ...rest } = props;
+  const isBusy = busy !== false;
+
+  useEffect(() => {
+    if (busy !== false) announce(busy);
+  }, [busy]);
+
+  function press(event: MouseEvent<HTMLButtonElement>) {
+    // Not "disabled", because a button that is disabled loses the focus of the keyboard.
+    if (isBusy) event.preventDefault();
+    else onClick?.(event);
+  }
+
   return (
     <button
       type="button"
       {...rest}
-      disabled={rest.disabled === true || busy !== false}
-      aria-busy={busy !== false}
+      onClick={press}
+      aria-disabled={isBusy || undefined}
+      aria-busy={isBusy}
       className={`${BASE} ${LOOK[look]} ${className ?? ""}`}
     >
-      {busy === false ? children : busy}
+      {isBusy ? busy : children}
     </button>
   );
 }

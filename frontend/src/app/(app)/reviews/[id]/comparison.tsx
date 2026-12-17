@@ -32,6 +32,7 @@ export function Comparison({ review, onOpen }: ComparisonProps) {
                 <Side
                   key={name}
                   name={name}
+                  criterion={criterion.name}
                   assessment={name === "A" ? criterion.a : criterion.b}
                   max={criterion.max_marks}
                   known={known}
@@ -69,13 +70,14 @@ function Head({ criterion }: { criterion: Criterion }) {
 
 interface SideProps {
   name: "A" | "B";
+  criterion: string;
   assessment: Assessment | null;
   max: string;
   known: ReadonlySet<string>;
   onOpen: (unitId: string) => void;
 }
 
-function Side({ name, assessment, max, known, onOpen }: SideProps) {
+function Side({ name, criterion, assessment, max, known, onOpen }: SideProps) {
   return (
     <div className={`rounded-md border-l-8 p-4 ${LOOK[name]}`}>
       <p className="mb-1">
@@ -106,9 +108,13 @@ function Side({ name, assessment, max, known, onOpen }: SideProps) {
                     key={unitId}
                     type="button"
                     onClick={() => onOpen(unitId)}
-                    className="mr-2 min-h-6 font-semibold underline"
+                    aria-haspopup="dialog"
+                    className="mr-3 min-h-7 font-semibold underline"
                   >
-                    {unitId}
+                    {unitId}{" "}
+                    <span className="sr-only">
+                      evidence of evaluator {name} for {criterion}
+                    </span>
                   </button>
                 ) : (
                   <span key={unitId} className="mr-2">
@@ -119,7 +125,12 @@ function Side({ name, assessment, max, known, onOpen }: SideProps) {
             </p>
           )}
           <details className="text-sm">
-            <summary className="cursor-pointer">Feedback for the team</summary>
+            <summary className="cursor-pointer">
+              Feedback for the team{" "}
+              <span className="sr-only">
+                from evaluator {name} for {criterion}
+              </span>
+            </summary>
             <Written>{assessment.feedback}</Written>
           </details>
         </div>

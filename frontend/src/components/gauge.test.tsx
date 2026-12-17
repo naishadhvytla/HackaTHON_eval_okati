@@ -37,4 +37,12 @@ describe("the gauge", () => {
       "Evaluator A gave no usable score, evaluator B gave 81. They cannot be compared.",
     );
   });
+
+  test.each([
+    ["5", "fill-human"],
+    ["5.01", "fill-alert"],
+  ])("a difference of %s has its own colour", (d, colour) => {
+    const { container } = render(<Gauge a="80" b="85" d={d} threshold="5.00" />);
+    expect(container.querySelector("rect")?.getAttribute("class")).toBe(colour);
+  });
 });

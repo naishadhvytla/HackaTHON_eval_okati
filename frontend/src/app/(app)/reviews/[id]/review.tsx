@@ -8,9 +8,10 @@ import { unwrap } from "@/api/problem";
 import { projectQuery } from "@/api/queries";
 import { useAccount } from "@/auth/session";
 import { Gauge } from "@/components/gauge";
-import { Loading, PageHead } from "@/components/page";
+import { Loading, NotLoaded, PageHead } from "@/components/page";
 import { ProjectDetails } from "@/components/project-details";
 import { ProjectFiles } from "@/components/project-files";
+import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Notice, Problem } from "@/components/ui/notice";
 import { reasonInWords } from "@/lib/reasons";
@@ -30,12 +31,14 @@ export const reviewKey = (jobId: string) => ["reviews", jobId] as const;
 export function ReviewPage({ jobId }: { jobId: string }) {
   const { data: account } = useAccount();
   const [shown, setShown] = useState<Evidence | null>(null);
-  const { data: review, error, isPending } = useQuery({
+  const query = useQuery({
     queryKey: reviewKey(jobId),
     queryFn: () => unwrap(api.GET("/reviews/{job_id}", { params: { path: { job_id: jobId } } })),
   });
-  if (isPending) return <Loading />;
-  if (error !== null) return <Problem error={error} title="This comparison did not load" />;
+  const review = query.data;
+  if (review === undefined) {
+    return <NotLoaded query={query} title="This comparison did not load" />;
+  }
 
   const roles = account?.roles ?? [];
   const canCorrect = roles.includes("ORGANIZER") || roles.includes("ADMINISTRATOR");
@@ -48,7 +51,15 @@ export function ReviewPage({ jobId }: { jobId: string }) {
 
   return (
     <>
-      <PageHead title={review.title} />
+      <PageHead title={review.title} part="Comparison">
+        {isJudge && (needsDecision || needsCheck) && (
+          <p>
+            <a href="#your-part" className="font-semibold underline">
+              {needsDecision ? "Go to your decision" : "Go to your answer"}
+            </a>
+          </p>
+        )}
+      </PageHead>
       <section aria-label="The two totals" className="mb-8 rounded-lg bg-field p-4 sm:p-6">
         {review.d === null ? (
           <p className="text-lg">
@@ -72,7 +83,12 @@ export function ReviewPage({ jobId }: { jobId: string }) {
           <EvaluatorNotes review={review} />
           <ProjectItself submissionId={review.submission_id} />
         </div>
-        <aside className="flex flex-col gap-8 xl:sticky xl:top-4 xl:max-h-[calc(100dvh-2rem)] xl:self-start xl:overflow-y-auto">
+        <aside
+          id="your-part"
+          tabIndex={-1}
+          aria-label="Result and decision"
+          className="flex flex-col gap-8 xl:sticky xl:top-4 xl:max-h-[calc(100dvh-2rem)] xl:self-start xl:overflow-y-auto"
+        >
           <Outcome review={review} />
           {needsDecision && isJudge && <DecisionForm review={review} />}
           {needsCheck && isJudge && <SpotCheckForm jobId={jobId} />}
@@ -85,9 +101,17 @@ export function ReviewPage({ jobId }: { jobId: string }) {
         onClose={() => setShown(null)}
       >
         {shown !== null && (
-          <p className="max-h-[60dvh] overflow-y-auto break-words whitespace-pre-wrap" tabIndex={0}>
-            {shown.text}
-          </p>
+          <div className="flex flex-col items-start gap-4">
+            <div
+              role="region"
+              aria-label="Text of this evidence"
+              tabIndex={0}
+              className="max-h-[60dvh] w-full overflow-y-auto break-words whitespace-pre-wrap"
+            >
+              {shown.text}
+            </div>
+            <Button onClick={() => setShown(null)}>Close</Button>
+          </div>
         )}
       </Dialog>
     </>
@@ -144,6 +168,7 @@ function ProjectItself({ submissionId }: { submissionId: string }) {
     <details onToggle={(event) => setIsOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer text-lg font-bold">The project itself, with its files</summary>
       <div className="mt-4 flex flex-col gap-8">
+        {project.isLoading && <Loading />}
         <Problem error={project.error} />
         {project.data && (
           <>

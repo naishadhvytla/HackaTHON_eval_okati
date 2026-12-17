@@ -27,7 +27,8 @@ export function RegisterForm() {
         password,
         options: { emailRedirectTo: `${window.location.origin}/welcome` },
       });
-      if (refusal) throw refusal;
+      // Whether an address has an account is nobody's business: the answer is always the same.
+      if (refusal && refusal.code !== "user_already_exists") throw refusal;
     });
     setIsSent(isDone);
   }
@@ -74,7 +75,7 @@ export function RegisterForm() {
           value={password}
           onChange={(event) => setPassword(event.target.value)}
         />
-        {error !== null && <Notice kind="alert">{signInMessage(error)}</Notice>}
+        {error !== null && <Notice kind="alert" isNews>{signInMessage(error)}</Notice>}
         <Button type="submit" busy={isWorking && "Creating your account…"}>
           Create an account
         </Button>

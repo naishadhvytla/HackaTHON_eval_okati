@@ -1,4 +1,6 @@
-import { useId, type ComponentProps, type ReactNode } from "react";
+"use client";
+
+import { useEffect, useId, type ComponentProps, type ReactNode } from "react";
 
 const BOX =
   "w-full rounded-md border-2 border-line bg-white px-3 py-2 text-ink " +
@@ -18,6 +20,13 @@ function Framed({
   children,
 }: Frame & { children: (ids: Record<string, string | boolean | undefined>) => ReactNode }) {
   const id = useId();
+  useEffect(() => {
+    if (error === undefined) return;
+    // After a refusal one is at the first field that needs a change, and hears what is wrong.
+    const field = document.getElementById(id);
+    const first = field?.closest("form, section")?.querySelector("[aria-invalid=true]");
+    if (first === field) field?.focus();
+  }, [error, id]);
   const described = [hint ? `${id}-hint` : "", error ? `${id}-error` : ""].join(" ").trim();
   return (
     <div className="flex flex-col gap-1.5">

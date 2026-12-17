@@ -12,6 +12,8 @@ interface GaugeProps {
 }
 
 const WIDTH = 1000;
+// The picture shrinks on a phone, so its letters have to be larger there.
+const SCORE = "text-[26px] font-bold max-sm:text-[46px]";
 const MARGIN = 64; // room for the numbers at both ends
 
 function position(value: string, max: string): number {
@@ -42,8 +44,8 @@ export function Gauge(props: GaugeProps) {
     <svg
       role="img"
       aria-label={inWords(props)}
-      viewBox={`0 0 ${WIDTH} 150`}
-      className="block w-full"
+      viewBox={`0 0 ${WIDTH} 160`}
+      className="block w-full overflow-visible"
     >
       <g className="stroke-line" strokeWidth="2">
         {Array.from({ length: 21 }, (_, index) => {
@@ -53,7 +55,7 @@ export function Gauge(props: GaugeProps) {
         })}
         <line x1={MARGIN} x2={WIDTH - MARGIN} y1="75" y2="75" />
       </g>
-      <g className="fill-quiet text-[18px]">
+      <g className="fill-quiet text-[18px] max-sm:hidden">
         <text x={MARGIN - 14} y="81" textAnchor="end">
           0
         </text>
@@ -73,7 +75,7 @@ export function Gauge(props: GaugeProps) {
       {xa !== null && (
         <g className="fill-reading-a">
           <path d={`M ${xa} 64 l -13 -24 h 26 z`} />
-          <text x={xa} y="30" textAnchor="middle" className="text-[26px] font-bold">
+          <text x={xa} y="30" textAnchor="middle" className={SCORE}>
             A {a}
           </text>
         </g>
@@ -81,7 +83,7 @@ export function Gauge(props: GaugeProps) {
       {xb !== null && (
         <g className="fill-reading-b">
           <path d={`M ${xb} 86 l -13 24 h 26 z`} />
-          <text x={xb} y="138" textAnchor="middle" className="text-[26px] font-bold">
+          <text x={xb} y="148" textAnchor="middle" dominantBaseline="auto" className={SCORE}>
             B {b}
           </text>
         </g>

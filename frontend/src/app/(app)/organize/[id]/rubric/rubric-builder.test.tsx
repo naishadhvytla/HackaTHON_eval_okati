@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -77,7 +77,7 @@ describe("the rubric builder", () => {
   test.each([
     ["99.99", "Total: 99.99 of 100"],
     ["40.1", "Total: 100.1 of 100"],
-    ["", "Total: some marks are missing"],
+    ["", "Total: some marks are missing or are not numbers"],
   ])("with %s marks it says the total and cannot be approved", async (marks, total) => {
     const user = userEvent.setup();
     const value = marks === "99.99" ? "39.99" : marks;
@@ -113,5 +113,19 @@ describe("the rubric builder", () => {
       expect(screen.getAllByLabelText("Marks")[1]!.getAttribute("aria-invalid")).toBe("true"),
     );
     expect(approve()).toHaveProperty("disabled", true);
+  });
+
+  test("what was typed while saving has to be saved again before it can be approved", async () => {
+    const user = userEvent.setup();
+    const { promise, resolve } = Promise.withResolvers<unknown>();
+    put.mockReturnValue(promise);
+    build(DRAFT);
+    const name = screen.getAllByLabelText("Criterion")[0]!;
+    await user.type(name, " one");
+    await user.click(screen.getByRole("button", { name: "Save the draft" }));
+    await user.type(name, " two");
+    await act(async () => resolve(answer(DRAFT)));
+    expect(approve()).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Save the draft" })).toHaveProperty("disabled", false);
   });
 });

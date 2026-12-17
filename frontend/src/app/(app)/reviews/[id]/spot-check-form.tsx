@@ -8,6 +8,7 @@ import { problemFrom, unwrap } from "@/api/problem";
 import { Button } from "@/components/ui/button";
 import { TextField } from "@/components/ui/field";
 import { Problem } from "@/components/ui/notice";
+import { announce } from "@/lib/announce";
 import { useWork } from "@/lib/use-work";
 
 export function SpotCheckForm({ jobId }: { jobId: string }) {
@@ -27,6 +28,7 @@ export function SpotCheckForm({ jobId }: { jobId: string }) {
           body: { agrees, note: agrees ? null : note },
         }),
       );
+      announce("Your answer is saved.");
       queries.setQueryData(["reviews", jobId], checked);
       await queries.invalidateQueries({ queryKey: ["reviews"], exact: true });
     });

@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-import { confirm, inspect, signIn } from "./people";
+import { confirm, inspect, signIn, test } from "./people";
 import { assignJudge, createHackathon, evaluate, submitProject, writeRubric } from "./story";
 
 const TITLE = "Campus Hack";
@@ -38,11 +38,14 @@ test("from a new hackathon to the released results", async ({ browser }) => {
   const judge = await signIn(browser, "judge");
   await inspect(judge, "judge-queue");
   await judge.getByRole("link", { name: "Night Bus D=5.01" }).click();
+  await expect(judge).toHaveTitle("Comparison, Night Bus D=5.01 | Dual Lens");
+  await expect(judge.getByRole("main")).toBeFocused();
   await expect(judge.getByText("5.01 marks apart.")).toBeVisible();
   await expect(judge.getByText("The two totals differ by more than 5 marks.")).toBeVisible();
   await judge.getByRole("button", { name: /^F1:/ }).first().click();
   await expect(judge.getByRole("dialog")).toContainText("The average wait fell from 25 to 14");
-  await judge.keyboard.press("Escape");
+  await judge.getByRole("button", { name: "Close" }).click();
+  await expect(judge.getByRole("button", { name: /^F1:/ }).first()).toBeFocused();
   await judge.getByLabel("Final score").fill("84.5");
   await judge.getByLabel("Reason for this score").fill("The measurements support a score between both.");
   await judge.getByLabel("Comment for the team (optional)").fill("Good measurements.");
@@ -50,6 +53,9 @@ test("from a new hackathon to the released results", async ({ browser }) => {
   await inspect(judge, "judge-comparison");
   await confirm(judge, "Decide");
   await expect(judge.getByRole("region", { name: "Result" })).toContainText("84.5");
+  // The form is gone, so the focus goes to what came in its place, and a screen reader hears it.
+  await expect(judge.getByRole("heading", { name: "Result" })).toBeFocused();
+  await expect(judge.getByText("Your decision is saved.")).toBeAttached();
 
   await judge.getByRole("link", { name: "Judge", exact: true }).click();
   await judge.getByRole("link", { name: "Queue Helper D=5.00" }).click();
@@ -59,7 +65,7 @@ test("from a new hackathon to the released results", async ({ browser }) => {
 
   await organizer.getByRole("link", { name: "Overview" }).click();
   await confirm(organizer, "Release what is ready");
-  await expect(organizer.getByText("2 results are released. 0 still wait")).toBeVisible();
+  await expect(organizer.getByRole("main").getByText("2 results are released. 0 still wait")).toBeVisible();
   await inspect(organizer, "organizer-overview");
   await confirm(organizer, "Complete this hackathon");
 

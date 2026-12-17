@@ -7,7 +7,6 @@ const IN_PLAIN_WORDS: Record<string, string> = {
   same_password: "This is your present password. Choose a new one.",
   over_email_send_rate_limit: "Too many emails were sent. Wait a few minutes and try again.",
   over_request_rate_limit: "Too many attempts. Wait a few minutes and try again.",
-  user_already_exists: "There is already an account with this email address. Sign in instead.",
   email_address_invalid: "This email address is not valid.",
   otp_expired: "This link has been used already or is too old. Ask for a new one.",
   signup_disabled: "Registration is closed at the moment.",

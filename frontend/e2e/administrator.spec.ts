@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-import { confirm, inspect, signIn } from "./people";
+import { confirm, inspect, signIn, test } from "./people";
 
 test("roles, settings and the audit log", async ({ browser }) => {
   const admin = await signIn(browser, "admin");
@@ -10,11 +10,11 @@ test("roles, settings and the audit log", async ({ browser }) => {
   const asha = admin.getByRole("listitem").filter({ hasText: "Asha Rao" });
   await expect(asha).toBeVisible();
   await expect(admin.getByText("Ben Li")).toHaveCount(0);
-  await confirm(admin, "Make judge");
-  await expect(asha.getByRole("button", { name: "Take away: Judge" })).toBeVisible();
+  await confirm(admin, "Make judge", "for Asha Rao");
+  await expect(asha.getByRole("button", { name: "Take away: Judge for Asha Rao" })).toBeVisible();
   await inspect(admin, "administrator-people");
-  await confirm(admin, "Take away: Judge");
-  await expect(asha.getByRole("button", { name: "Make judge" })).toBeVisible();
+  await confirm(admin, "Take away: Judge", "for Asha Rao");
+  await expect(asha.getByRole("button", { name: "Make judge for Asha Rao" })).toBeVisible();
 
   await admin.getByRole("link", { name: "Settings" }).click();
   const share = admin.getByRole("region", { name: "Size of the spot check" });
@@ -29,7 +29,7 @@ test("roles, settings and the audit log", async ({ browser }) => {
 
   await admin.getByRole("link", { name: "Audit log" }).click();
   await admin.getByRole("button", { name: "Check the log" }).click();
-  const good = admin.getByText(/All \d+ entries are as they were written/);
+  const good = admin.getByRole("main").getByText(/All \d+ entries are as they were written/);
   await expect(good).toBeVisible();
   await inspect(admin, "administrator-log");
   const anchor = await admin.getByText(/^\d+:[0-9a-f]{64}$/).innerText();

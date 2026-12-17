@@ -44,6 +44,7 @@ describe("errors of the API", () => {
 
   test("any other error is turned into a problem once", () => {
     const first = problemFrom(new Error("x"));
+    expect(first.message).not.toContain("connection");
     expect(problemFrom(first)).toBe(first);
   });
 });

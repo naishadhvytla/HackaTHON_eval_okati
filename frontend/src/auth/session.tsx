@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { api, type Schema } from "@/api/client";
 import { unwrap } from "@/api/problem";
@@ -16,12 +16,16 @@ const SessionContext = createContext<string | null | undefined>(undefined);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [userId, setUserId] = useState<string | null | undefined>(undefined);
+  const last = useRef<string | null>(null);
   const queries = useQueryClient();
   useEffect(() => {
-    const { data } = auth().onAuthStateChange((event, session) => {
-      setUserId(session?.user.id ?? null);
-      // Nothing of one person may stay in the browser for the next one.
-      if (event === "SIGNED_OUT") queries.clear();
+    const { data } = auth().onAuthStateChange((_, session) => {
+      const next = session?.user.id ?? null;
+      // Nothing of one person may stay in the browser for the next one, however the change came:
+      // by signing out, or by signing in as somebody else here or in another tab.
+      if (last.current !== null && last.current !== next) queries.clear();
+      last.current = next;
+      setUserId(next);
     });
     return () => data.subscription.unsubscribe();
   }, [queries]);

@@ -40,12 +40,28 @@ const DETAILS: Record<string, string> = {
   TIMED_OUT: "reading it took too long",
 };
 
+const CHECKS: Record<string, string> = {
+  schema: "the answer has the agreed form",
+  rubric_version: "it uses this rubric",
+  criteria_set: "every criterion is scored once",
+  score_range: "no score is below 0 or above the marks",
+  evidence: "the evidence it names exists",
+  justification: "every score has a reason",
+  total: "the total is the sum of the scores",
+};
+
+/** What one of the seven checks looks for. */
+export function checkInWords(name: string): string {
+  return CHECKS[name] ?? name;
+}
+
 /** "CRITERION_GAP:C2" becomes a sentence. Something unknown is shown as it is, never hidden. */
 export function reasonInWords(reason: string): string {
   const [code = "", ...rest] = reason.split(":");
   const sentence = REASONS[code];
   if (sentence === undefined) return reason;
-  if (rest.length === 0 || sentence.endsWith(".")) return sentence;
+  if (sentence.endsWith(".")) return sentence;
+  if (rest.length === 0) return `${sentence}.`;
   const details = rest.map((part) => DETAILS[part] ?? part).join(", ");
   return `${sentence} (${details}).`;
 }

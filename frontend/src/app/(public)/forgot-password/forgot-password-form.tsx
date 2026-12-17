@@ -27,7 +27,7 @@ export function ForgotPasswordForm() {
   }
 
   return (
-    <Entry title="Choose a new password">
+    <Entry title="Forgotten password">
       <form onSubmit={send} className="flex flex-col gap-5">
         <Field
           label="Email address of your account"
@@ -37,9 +37,9 @@ export function ForgotPasswordForm() {
           value={email}
           onChange={(event) => setEmail(event.target.value)}
         />
-        {error !== null && <Notice kind="alert">{signInMessage(error)}</Notice>}
+        {error !== null && <Notice kind="alert" isNews>{signInMessage(error)}</Notice>}
         {isSent && (
-          <Notice kind="good">
+          <Notice kind="good" isNews>
             If there is an account with this address, a link is on its way. Open it in this browser.
           </Notice>
         )}
