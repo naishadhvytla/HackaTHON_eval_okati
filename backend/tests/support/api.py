@@ -58,6 +58,7 @@ def application(
         tokens=verifier(keys) if has_supabase else None,
         defaults=defaults_from(configured),
         models=(configured.evaluator_a_model, configured.evaluator_b_model),
+        prices=configured.model_prices_json,
     )
     return create_app(configured, services)
 

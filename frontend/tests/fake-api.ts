@@ -9,6 +9,7 @@ import { answer } from "./person";
 interface Request {
   params?: { path?: Record<string, string>; query?: Record<string, unknown> };
   body?: unknown;
+  parseAs?: string;
 }
 type Route = (request: Request) => unknown;
 

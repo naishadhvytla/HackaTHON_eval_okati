@@ -17,6 +17,8 @@ test("roles, settings and the audit log", async ({ browser }) => {
   await expect(asha.getByRole("button", { name: "Make judge for Asha Rao" })).toBeVisible();
 
   await admin.getByRole("link", { name: "Settings" }).click();
+  // The demo has an approved exception, because a script has no quality to measure.
+  await expect(admin.getByText("Exception approved")).toBeVisible();
   const share = admin.getByRole("region", { name: "Size of the spot check" });
   await share.getByLabel("Value").fill("7");
   await share.getByLabel("Reason for this change").fill("We want to check many more of the results.");
@@ -44,7 +46,7 @@ test("roles, settings and the audit log", async ({ browser }) => {
 
 test("pages of another role stay closed", async ({ browser }) => {
   const student = await signIn(browser, "asha");
-  for (const path of ["/organize", "/judge", "/admin/people", "/admin/settings", "/admin/log"]) {
+  for (const path of ["/organize", "/judge", "/admin/people", "/admin/settings", "/admin/log", "/admin/reports"]) {
     await student.goto(path);
     await expect(student.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(student.getByText("This page is not for your account")).toBeVisible();

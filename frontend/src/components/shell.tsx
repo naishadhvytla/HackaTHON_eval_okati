@@ -22,6 +22,7 @@ const SECTIONS: readonly Section[] = [
   { href: "/organize", label: "Organize", role: "ORGANIZER" },
   { href: "/judge", label: "Judge", role: "JUDGE" },
   { href: "/admin/people", label: "People", role: "ADMINISTRATOR" },
+  { href: "/admin/reports", label: "Reports", role: "ADMINISTRATOR" },
   { href: "/admin/settings", label: "Settings", role: "ADMINISTRATOR" },
   { href: "/admin/log", label: "Audit log", role: "ADMINISTRATOR" },
 ];

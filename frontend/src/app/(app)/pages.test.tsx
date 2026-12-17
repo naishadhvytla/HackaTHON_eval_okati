@@ -8,6 +8,8 @@ import { refusal, renderPage } from "../../../tests/person";
 import { AccountPage } from "./account/account";
 import { AuditLog } from "./admin/log/audit-log";
 import { People } from "./admin/people/people";
+import { OneReport } from "./admin/reports/[id]/one-report";
+import { ReportList } from "./admin/reports/report-list";
 import { Settings } from "./admin/settings/settings";
 import { HackathonPage } from "./hackathons/[id]/hackathon";
 import { HackathonList } from "./hackathons/hackathon-list";
@@ -179,6 +181,25 @@ test("the queue of a judge has open work first and done work apart", async () =>
   serve({ "GET /reviews": { reviews: [checked] } });
   renderPage(<Queue />);
   expect(await screen.findByText(/^Nothing waits for you/)).toBeDefined();
+});
+
+test("administrators find the report of every hackathon", async () => {
+  const user = userEvent.setup();
+  const hackathon = { id: "h-1", title: "Campus Hack", state: "EVALUATION" };
+  serve({
+    "GET /hackathons": { hackathons: [hackathon], has_more: true },
+    "GET /hackathons/{hackathon_id}": hackathon,
+    "GET /hackathons/{hackathon_id}/report": refusal("UNAVAILABLE", "Not now.", 503),
+  });
+  const { unmount } = renderPage(<ReportList />);
+  const link = await screen.findByRole("link", { name: "Campus Hack" });
+  expect(link.getAttribute("href")).toBe("/admin/reports/h-1");
+  await user.click(screen.getByRole("button", { name: "Older" }));
+  await waitFor(() => expect(requests("GET /hackathons")).toHaveLength(2));
+  unmount();
+  renderPage(<OneReport id="h-1" />);
+  expect(await screen.findByRole("heading", { name: "Campus Hack" })).toBeDefined();
+  expect((await screen.findByRole("alert")).textContent).toContain("Not now.");
 });
 
 describe("people", () => {

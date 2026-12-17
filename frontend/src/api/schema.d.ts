@@ -372,6 +372,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/hackathons/{hackathon_id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report */
+        get: operations["reports_report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hackathons/{hackathon_id}/report.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export
+         * @description One line for each submission. It leaves the system with names and scores, so the audit log
+         *     says who has taken it.
+         */
+        get: operations["reports_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/hackathons/{hackathon_id}/rubrics": {
         parameters: {
             query?: never;
@@ -1285,6 +1323,13 @@ export interface components {
              */
             uploaded_at: string;
         };
+        /** GroupView */
+        GroupView: {
+            /** Count */
+            count: number;
+            /** Label */
+            label: string;
+        };
         /**
          * HackathonDetails
          * @description Saving replaces everything, so a field that is left out becomes empty.
@@ -1416,6 +1461,49 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** ModelView */
+        ModelView: {
+            /** Attempts */
+            attempts: number;
+            /**
+             * Attempts Without Tokens
+             * @description Their cost is not known
+             */
+            attempts_without_tokens: number;
+            /** Completion Tokens */
+            completion_tokens: number;
+            /**
+             * Cost
+             * @description Of the known tokens at today's prices, in US dollars
+             */
+            cost: string | null;
+            /** Evaluations */
+            evaluations: number;
+            /** Evaluator */
+            evaluator: string;
+            /**
+             * Failed
+             * @description There was no answer
+             */
+            failed: number;
+            /** Failures */
+            failures: {
+                [key: string]: number;
+            };
+            /**
+             * Invalid
+             * @description The answer failed one of the seven checks
+             */
+            invalid: number;
+            /** Model */
+            model: string;
+            /** Prompt Tokens */
+            prompt_tokens: number;
+            /** Provider */
+            provider: string;
+            /** Valid */
+            valid: number;
+        };
         /** NewTeam */
         NewTeam: {
             /** Name */
@@ -1495,6 +1583,55 @@ export interface components {
              * @description Not released yet. Repeat the request if some are ready
              */
             waiting: number;
+        };
+        /** ReportView */
+        ReportView: {
+            /** Auto Finalized */
+            auto_finalized: number;
+            /** Corrected */
+            corrected: number;
+            /**
+             * D Groups
+             * @description Each group includes its upper end
+             */
+            d_groups: components["schemas"]["GroupView"][];
+            /**
+             * Escalation Percent
+             * @description How many of 100 went to a judge
+             */
+            escalation_percent: string | null;
+            /** Evaluated */
+            evaluated: number;
+            /** Models */
+            models: components["schemas"]["ModelView"][];
+            /** Reasons */
+            reasons: components["schemas"]["GroupView"][];
+            /**
+             * Recorded Cost
+             * @description Null if the cost of one evaluation is unknown
+             */
+            recorded_cost: string | null;
+            /** Reviews Assigned */
+            reviews_assigned: number;
+            /** Reviews Decided */
+            reviews_decided: number;
+            /** Spot Checks */
+            spot_checks: number;
+            /** Spot Checks Answered */
+            spot_checks_answered: number;
+            /** Spot Checks Disagreed */
+            spot_checks_disagreed: number;
+            /** States */
+            states: {
+                [key: string]: number;
+            };
+            /** To Judge */
+            to_judge: number;
+            /**
+             * Without D
+             * @description Evaluated, but without two valid results
+             */
+            without_d: number;
         };
         /**
          * ResultView
@@ -2809,6 +2946,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Released"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The service has a problem */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    reports_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                hackathon_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportView"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The service has a problem */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    reports_export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                hackathon_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
                 };
             };
             /** @description The request was refused */

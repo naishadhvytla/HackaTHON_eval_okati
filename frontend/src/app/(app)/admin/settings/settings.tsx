@@ -19,7 +19,7 @@ type Setting = Schema["SettingView"];
 const WORDS: Record<Schema["Setting"], { title: string; text: string }> = {
   auto_finalization_enabled: {
     title: "Scoring without a judge",
-    text: "If the two evaluators agree and no rule objects, their average becomes the score. This needs an accepted benchmark of the present models.",
+    text: "If the two evaluators agree and no rule objects, their average becomes the score. This needs an accepted benchmark of the present models and prompt.",
   },
   criterion_gap_limit: {
     title: "Limit for one criterion",

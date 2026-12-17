@@ -13,6 +13,7 @@ const PARTS = [
   ["", "Overview"],
   ["/rubric", "Rubric"],
   ["/submissions", "Submissions"],
+  ["/report", "Report"],
 ] as const;
 
 export function HackathonFrame({ id, children }: { id: string; children: ReactNode }) {

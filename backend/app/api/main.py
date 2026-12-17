@@ -17,6 +17,7 @@ from app.api import (
     evaluations,
     hackathons,
     health,
+    reports,
     results,
     reviews,
     rubrics,
@@ -59,7 +60,8 @@ def create_app(settings: Settings, services: Services) -> FastAPI:
     app.include_router(health.router)
     app.include_router(accounts.router)
     app.include_router(accounts.admin_router)
-    for part in (hackathons, rubrics, teams, submissions, evaluations, reviews, results, admin):
+    parts = (hackathons, rubrics, teams, submissions, evaluations, reviews, results, reports, admin)
+    for part in parts:
         app.include_router(part.router)
     if isinstance(services.storage, LocalStorage):
         app.include_router(local_files(services.storage))

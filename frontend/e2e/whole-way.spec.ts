@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { expect } from "@playwright/test";
 
 import { confirm, inspect, signIn, test } from "./people";
@@ -68,6 +70,16 @@ test("from a new hackathon to the released results", async ({ browser }) => {
   await expect(organizer.getByRole("main").getByText("2 results are released. 0 still wait")).toBeVisible();
   await inspect(organizer, "organizer-overview");
   await confirm(organizer, "Complete this hackathon");
+
+  await organizer.getByRole("link", { name: "Report", exact: true }).click();
+  await expect(organizer.getByRole("region", { name: "Results" })).toContainText("1 (50.0%)");
+  await inspect(organizer, "organizer-report");
+  const downloading = organizer.waitForEvent("download");
+  await organizer.getByRole("button", { name: "Download as a table (CSV)" }).click();
+  const table = readFileSync(await (await downloading).path(), "utf-8");
+  expect(table.startsWith("\ufeffteam,project,state,score")).toBe(true);
+  expect(table).toContain("Alpha,Queue Helper D=5.00,RELEASED,82.5,rule,80.00,85.00,5.00");
+  expect(table).toContain("Beta,Night Bus D=5.01,RELEASED,84.5,judge,80.00,85.01,5.01");
 
   await ben.reload();
   await expect(ben.getByRole("region", { name: "Score" })).toContainText("84.5");
