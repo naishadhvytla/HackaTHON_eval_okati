@@ -79,6 +79,7 @@ APPEND_ONLY: Final = (
     "config_changes",
     "benchmark_runs",
     "benchmark_approvals",
+    "judge_briefs",
 )
 
 
@@ -613,6 +614,28 @@ benchmark_approvals = Table(
     _ts("approved_at"),
     UniqueConstraint("run_id"),
     _min_text("justification"),
+)
+judge_briefs = Table(
+    "judge_briefs",
+    m,
+    _pk(),
+    _only("job_id", "evaluation_jobs.id"),
+    Column("model", Text, nullable=False),
+    Column("prompt_version", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("problem", Text),  # why no judge sees it
+    Column("content", JSONB(none_as_null=True)),
+    Column("raw_output", JSON(none_as_null=True)),
+    Column("prompt_tokens", Integer),
+    Column("completion_tokens", Integer),
+    Column("cost", Numeric(asdecimal=True)),
+    _ts("created_at"),
+    _in("status", ("READY", "REFUSED", "FAILED"), "status_valid"),
+    CheckConstraint(
+        "(status = 'READY') = (content IS NOT NULL) AND (status = 'READY') = (problem IS NULL)",
+        name="only_a_good_one_is_shown",
+    ),
+    CheckConstraint("cost >= 0 AND cost < 'Infinity'::numeric", name="cost_range"),
 )
 config_changes = Table(
     "config_changes",

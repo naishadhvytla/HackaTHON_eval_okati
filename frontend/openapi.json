@@ -332,6 +332,70 @@
     "title": "BenchmarkView",
     "type": "object"
    },
+   "BriefCriterionView": {
+    "properties": {
+     "a_relies_on": {
+      "items": {
+       "type": "string"
+      },
+      "title": "A Relies On",
+      "type": "array"
+     },
+     "b_relies_on": {
+      "items": {
+       "type": "string"
+      },
+      "title": "B Relies On",
+      "type": "array"
+     },
+     "criterion_id": {
+      "title": "Criterion Id",
+      "type": "string"
+     },
+     "difference": {
+      "title": "Difference",
+      "type": "string"
+     }
+    },
+    "required": [
+     "criterion_id",
+     "difference",
+     "a_relies_on",
+     "b_relies_on"
+    ],
+    "title": "BriefCriterionView",
+    "type": "object"
+   },
+   "BriefView": {
+    "description": "Written by a third AI for the judge. It has no marks of its own (DEC-127).",
+    "properties": {
+     "criteria": {
+      "items": {
+       "$ref": "#/components/schemas/BriefCriterionView"
+      },
+      "title": "Criteria",
+      "type": "array"
+     },
+     "model": {
+      "title": "Model",
+      "type": "string"
+     },
+     "open_questions": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Open Questions",
+      "type": "array"
+     }
+    },
+    "required": [
+     "model",
+     "criteria",
+     "open_questions"
+    ],
+    "title": "BriefView",
+    "type": "object"
+   },
    "ChainRequest": {
     "additionalProperties": false,
     "description": "An anchor of an earlier check shows whether the end of the log was cut off since.",
@@ -2199,6 +2263,16 @@
    },
    "ReviewView": {
     "properties": {
+     "brief": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/BriefView"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "corrections": {
       "items": {
        "$ref": "#/components/schemas/CorrectionView"
@@ -2370,6 +2444,7 @@
      "evaluation_b",
      "criteria",
      "evidence",
+     "brief",
      "decision",
      "spot_check",
      "corrections"

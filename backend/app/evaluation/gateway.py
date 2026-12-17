@@ -13,6 +13,7 @@ from app.config import Settings
 from app.evaluation.adapters import OpenAICompatibleEvaluator
 from app.evaluation.orchestrator import EvaluationPolicy
 from app.evaluation.retry import RetryPolicy
+from app.extensions.brief import BRIEF_SCHEMA
 
 type ClientFactory = Callable[[Settings], AsyncOpenAI]
 
@@ -53,6 +54,21 @@ def build_live_evaluators(
             mode=settings.structured_output_mode,
             timeout_seconds=settings.llm_timeout_seconds,
         ),
+    )
+
+
+def build_live_advisor(
+    settings: Settings, client_factory: ClientFactory = build_client
+) -> OpenAICompatibleEvaluator | None:
+    """Who writes the briefs for judges. None if no model is configured."""
+    if not settings.advisor_model:
+        return None
+    return OpenAICompatibleEvaluator(
+        model=settings.advisor_model,
+        client=client_factory(settings),
+        mode=settings.structured_output_mode,
+        timeout_seconds=settings.llm_timeout_seconds,
+        schema=BRIEF_SCHEMA,
     )
 
 

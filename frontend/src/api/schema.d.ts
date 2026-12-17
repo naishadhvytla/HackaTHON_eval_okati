@@ -992,6 +992,29 @@ export interface components {
             /** Prompt Version */
             prompt_version: string;
         };
+        /** BriefCriterionView */
+        BriefCriterionView: {
+            /** A Relies On */
+            a_relies_on: string[];
+            /** B Relies On */
+            b_relies_on: string[];
+            /** Criterion Id */
+            criterion_id: string;
+            /** Difference */
+            difference: string;
+        };
+        /**
+         * BriefView
+         * @description Written by a third AI for the judge. It has no marks of its own (DEC-127).
+         */
+        BriefView: {
+            /** Criteria */
+            criteria: components["schemas"]["BriefCriterionView"][];
+            /** Model */
+            model: string;
+            /** Open Questions */
+            open_questions: string[];
+        };
         /**
          * ChainRequest
          * @description An anchor of an earlier check shows whether the end of the log was cut off since.
@@ -1672,6 +1695,7 @@ export interface components {
         };
         /** ReviewView */
         ReviewView: {
+            brief: components["schemas"]["BriefView"] | null;
             /** Corrections */
             corrections: components["schemas"]["CorrectionView"][];
             /** Criteria */

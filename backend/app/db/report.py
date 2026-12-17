@@ -2,13 +2,14 @@
 
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.db.models import (
     corrections,
     evaluation_jobs,
     evaluations,
+    judge_briefs,
     manual_reviews,
     review_assignments,
     spot_checks,
@@ -49,7 +50,9 @@ async def load_projects(connection: AsyncConnection, hackathon_id: uuid.UUID) ->
             spot_checks.c.id.is_not(None).label("is_spot_check"),
             spot_checks.c.outcome.label("spot_check"),
             corrected.label("corrections"),
-            jobs.cost,
+            case(
+                (judge_briefs.c.id.is_(None), jobs.cost), else_=jobs.cost + judge_briefs.c.cost
+            ).label("cost"),
         )
         .join(teams, teams.c.id == submissions.c.team_id)
         .outerjoin(evaluation_jobs, jobs.submission_id == submissions.c.id)
@@ -58,6 +61,7 @@ async def load_projects(connection: AsyncConnection, hackathon_id: uuid.UUID) ->
         .outerjoin(review_assignments, review_assignments.c.job_id == jobs.id)
         .outerjoin(user_profiles, user_profiles.c.user_id == review_assignments.c.judge_id)
         .outerjoin(spot_checks, spot_checks.c.job_id == jobs.id)
+        .outerjoin(judge_briefs, judge_briefs.c.job_id == jobs.id)
         .where(submissions.c.hackathon_id == hackathon_id)
         .order_by(submissions.c.submitted_at.nulls_last(), submissions.c.id)
     )

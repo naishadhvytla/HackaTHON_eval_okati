@@ -19,11 +19,18 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Final
 
-from sqlalchemy import func, literal, or_, select, update
+from sqlalchemy import case, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.db.models import evaluation_jobs, evaluation_packages, hackathons, rubrics, submissions
+from app.db.models import (
+    evaluation_jobs,
+    evaluation_packages,
+    hackathons,
+    judge_briefs,
+    rubrics,
+    submissions,
+)
 from app.domain.states import JobState, SubmissionState
 from app.evaluation.prompts import PROMPT_VERSION
 
@@ -227,10 +234,19 @@ async def load_context(connection: AsyncConnection, job: ClaimedJob) -> JobConte
 async def hackathon_spending(
     connection: AsyncConnection, hackathon_id: uuid.UUID
 ) -> Decimal | None:
-    """Actual costs plus the estimates of running jobs. None if any job's cost is unknown."""
+    """Actual costs plus the estimates of running jobs, and the briefs for judges. None if any cost
+    is unknown.
+    """
+    briefs = judge_briefs.c
+    of_briefs = case((briefs.id.is_(None), 0), else_=briefs.cost)
     result = await connection.execute(
-        select(func.sum(jobs.cost), func.bool_or(jobs.cost.is_(None)))
+        select(
+            func.sum(jobs.cost + of_briefs),
+            func.bool_or((jobs.cost + of_briefs).is_(None)),
+        )
+        .select_from(evaluation_jobs)
         .join(submissions, submissions.c.id == jobs.submission_id)
+        .outerjoin(judge_briefs, briefs.job_id == jobs.id)
         .where(submissions.c.hackathon_id == hackathon_id)
     )
     total, unknown = result.one()

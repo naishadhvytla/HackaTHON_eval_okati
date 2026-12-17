@@ -47,6 +47,7 @@ async def _serve(settings: Settings, engine: AsyncEngine, storage: FileStorage) 
             defaults=defaults_from(settings),
             models=(settings.evaluator_a_model, settings.evaluator_b_model),
             prices=settings.model_prices_json,
+            has_advisor=bool(settings.advisor_model),
         )
         config = uvicorn.Config(
             create_app(settings, services),

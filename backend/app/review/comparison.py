@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.db.briefs import BriefStatus
 from app.db.models import (
     corrections,
     criterion_scores,
@@ -17,6 +18,7 @@ from app.db.models import (
     evaluations,
     evidence_references,
     hackathons,
+    judge_briefs,
     manual_reviews,
     review_assignments,
     spot_checks,
@@ -51,6 +53,7 @@ class Review:
     criteria: tuple[Criterion, ...]
     package: Mapping[str, Any]  # empty without evidence, or once the text has been deleted
     decision: Any
+    brief: Any  # only one that a judge may see
     spot_check: Any
     corrections: list[Any]
     score: Any
@@ -124,10 +127,20 @@ async def load(connection: AsyncConnection, job_id: uuid.UUID) -> Review:
         criteria=await load_criteria(connection, job.rubric_id),
         package=json.loads(job.package_json) if job.package_json else {},
         decision=await one(manual_reviews, manual_reviews.c.job_id),
+        brief=await _brief(connection, job_id),
         spot_check=await one(spot_checks, spot_checks.c.job_id),
         corrections=list(made),
         score=await connection.scalar(select(func.current_score(job.submission_id))),
     )
+
+
+async def _brief(connection: AsyncConnection, job_id: uuid.UUID) -> Any:
+    found = await connection.execute(
+        select(judge_briefs.c.model, judge_briefs.c.content)
+        .where(judge_briefs.c.job_id == job_id)
+        .where(judge_briefs.c.status == BriefStatus.READY.value)
+    )
+    return found.one_or_none()
 
 
 async def _evaluations(connection: AsyncConnection, job_id: uuid.UUID) -> dict[str, Evaluation]:

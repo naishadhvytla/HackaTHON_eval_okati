@@ -33,6 +33,8 @@ EXPECTED = {
     "benchmark_runs", "config_changes",
     # DEC-119
     "benchmark_approvals",
+    # DEC-127
+    "judge_briefs",
 }  # fmt: skip
 
 

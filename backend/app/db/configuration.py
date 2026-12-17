@@ -139,6 +139,7 @@ async def change_setting(  # noqa: PLR0913 - which setting, to what, why, by who
     administrator_id: uuid.UUID,
     defaults: Configuration,
     models: tuple[str, str],
+    has_advisor: bool,
     now: datetime,
 ) -> None:
     try:
@@ -154,6 +155,9 @@ async def change_setting(  # noqa: PLR0913 - which setting, to what, why, by who
     is_turned_on = setting is Setting.AUTO_FINALIZATION and wanted is True
     if is_turned_on and not await is_benchmarked(connection, models):
         msg = "This needs an accepted benchmark of the present models and prompt first."
+        raise RefusedError(msg)
+    if setting is Setting.ADVISOR and wanted is True and not has_advisor:
+        msg = "No model is set up for the brief. The server needs ADVISOR_MODEL first."
         raise RefusedError(msg)
     await connection.execute(
         insert(config_changes).values(

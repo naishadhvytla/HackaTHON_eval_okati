@@ -51,6 +51,7 @@ APPEND_ONLY = (
     "config_changes",
     "benchmark_runs",
     "benchmark_approvals",
+    "judge_briefs",
 )
 MUTABLE = (
     "users",
@@ -721,6 +722,21 @@ BEGIN
 END
 $$;
 """
+# A brief exists only for a project that a judge decides. It comes after the result.
+GUARD_JUDGE_BRIEF = """
+CREATE FUNCTION guard_judge_brief() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM public.evaluation_jobs
+        WHERE id = NEW.job_id AND state IN ('SENT_FOR_REVIEW', 'FINALIZED'))
+    THEN
+        RAISE EXCEPTION 'job % has no place for a brief', NEW.job_id
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END
+$$;
+"""
 # Each correction names the score it replaces. The lock makes two at once wait for each other.
 GUARD_CORRECTION = """
 CREATE FUNCTION guard_correction() RETURNS trigger
@@ -892,6 +908,7 @@ PERSONAL: dict[str, tuple[str, ...]] = {
     "criterion_scores": (_in("evaluation_id", "visible_evaluations"), "false"),
     "evidence_references": (_in("criterion_score_id", "visible_scores"), "false"),
     "verification_results": (_in("job_id", "visible_jobs"), "false"),
+    "judge_briefs": (_in("job_id", "visible_jobs"), "false"),
     "manual_reviews": (
         _in("job_id", "visible_jobs"),
         f"judge_id = {ME} AND {_in('job_id', 'my_review_jobs')}",
@@ -946,6 +963,7 @@ FUNCTIONS = {
     "guard_correction": GUARD_CORRECTION,
     "guard_config_change": GUARD_CONFIG_CHANGE,
     "guard_benchmark_approval": GUARD_BENCHMARK_APPROVAL,
+    "guard_judge_brief": GUARD_JUDGE_BRIEF,
     "guard_submission_by_person": GUARD_SUBMISSION_BY_PERSON,
     "guard_job_by_person": GUARD_JOB_BY_PERSON,
 }
@@ -1038,6 +1056,7 @@ def _create_triggers() -> None:
         "benchmark_approvals",
         "guard_benchmark_approval",
     )
+    _trigger("judge_briefs_after_the_result", "BEFORE INSERT", "judge_briefs", "guard_judge_brief")
     _trigger("spot_checks_no_delete", "BEFORE DELETE", "spot_checks", "forbid_change")
     _trigger("corrections_in_order", "BEFORE INSERT", "corrections", "guard_correction")
     _trigger("hackathons_task", "BEFORE UPDATE", "hackathons", "guard_hackathon")
@@ -1854,6 +1873,46 @@ def upgrade() -> None:
         sa.UniqueConstraint("job_id", "evaluator", name=op.f("uq_evaluations_job_id_evaluator")),
     )
     op.create_table(
+        "judge_briefs",
+        sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
+        sa.Column("job_id", sa.Uuid(), nullable=False),
+        sa.Column("model", sa.Text(), nullable=False),
+        sa.Column("prompt_version", sa.Text(), nullable=False),
+        sa.Column("status", sa.Text(), nullable=False),
+        sa.Column("problem", sa.Text(), nullable=True),
+        sa.Column(
+            "content", postgresql.JSONB(none_as_null=True, astext_type=sa.Text()), nullable=True
+        ),
+        sa.Column("raw_output", sa.JSON(none_as_null=True), nullable=True),
+        sa.Column("prompt_tokens", sa.Integer(), nullable=True),
+        sa.Column("completion_tokens", sa.Integer(), nullable=True),
+        sa.Column("cost", sa.Numeric(), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.CheckConstraint(
+            "(status = 'READY') = (content IS NOT NULL) AND (status = 'READY') = (problem IS NULL)",
+            name=op.f("ck_judge_briefs_only_a_good_one_is_shown"),
+        ),
+        sa.CheckConstraint(
+            "cost >= 0 AND cost < 'Infinity'::numeric", name=op.f("ck_judge_briefs_cost_range")
+        ),
+        sa.CheckConstraint(
+            "status IN ('READY', 'REFUSED', 'FAILED')", name=op.f("ck_judge_briefs_status_valid")
+        ),
+        sa.ForeignKeyConstraint(
+            ["job_id"],
+            ["evaluation_jobs.id"],
+            name=op.f("fk_judge_briefs_job_id_evaluation_jobs"),
+            ondelete="RESTRICT",
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_judge_briefs")),
+        sa.UniqueConstraint("job_id", name=op.f("uq_judge_briefs_job_id")),
+    )
+    op.create_table(
         "manual_reviews",
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
         sa.Column("job_id", sa.Uuid(), nullable=False),
@@ -2103,6 +2162,7 @@ def downgrade() -> None:
     op.drop_table("review_assignments")
     op.drop_index(op.f("ix_manual_reviews_judge_id"), table_name="manual_reviews")
     op.drop_table("manual_reviews")
+    op.drop_table("judge_briefs")
     op.drop_table("evaluations")
     op.drop_index(op.f("ix_evaluation_jobs_rubric_id"), table_name="evaluation_jobs")
     op.drop_index(op.f("ix_evaluation_jobs_package_id"), table_name="evaluation_jobs")

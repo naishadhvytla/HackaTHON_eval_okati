@@ -27,6 +27,7 @@ class Services:
     defaults: Configuration = field(default_factory=Configuration)  # from the environment
     models: tuple[str, str] = ("", "")  # evaluators A and B
     prices: Mapping[str, ModelPrice] = field(default_factory=dict)  # for the reports
+    has_advisor: bool = False  # whether a model for the briefs is configured
     # Files in memory at the same time. Others wait, for example just before a deadline.
     uploads: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(UPLOADS_AT_ONCE))
 
@@ -37,6 +38,7 @@ def defaults_from(settings: Settings) -> Configuration:
         criterion_gap_limit=settings.criterion_gap_limit,
         spot_check_share=settings.spot_check_share,
         llm_max_attempts=settings.llm_max_attempts,
+        advisor_enabled=settings.advisor_enabled,
     )
 
 

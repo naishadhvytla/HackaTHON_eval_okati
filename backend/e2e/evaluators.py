@@ -95,3 +95,40 @@ class ScriptedEvaluator:
             "justification": f"The work on {name} {view}, as {unit} shows.",
             "feedback": f"Your {name} {view}. Say more about what you tried first.",
         }
+
+
+_EVALUATION = re.compile(r"## Evaluator ([AB])\n(\[.*?\n\])", re.DOTALL)
+
+
+@dataclass(frozen=True)
+class ScriptedAdvisor:
+    """Writes the brief for the judge from what the two evaluators have said."""
+
+    model: str = "scripted-brief"
+
+    async def call(self, messages: list[Message]) -> CallResult:
+        prompt = messages[-1]["content"]
+        both = {name: json.loads(text) for name, text in _EVALUATION.findall(prompt)}
+        brief = {
+            "criteria": [
+                {
+                    "criterion_id": a["criterion_id"],
+                    "difference": self._difference(a, b),
+                    "a_relies_on": a["evidence_refs"],
+                    "b_relies_on": b["evidence_refs"],
+                }
+                for a, b in zip(both["A"], both["B"], strict=True)
+            ],
+            "open_questions": ["Which part of the project do both evaluators not mention?"],
+        }
+        raw = json.dumps(brief, ensure_ascii=False)
+        return CallResult(raw, self.model, len(prompt) // 4, len(raw) // 4, "json_schema")
+
+    @staticmethod
+    def _difference(a: dict[str, Any], b: dict[str, Any]) -> str:
+        if a["score"] == b["score"]:
+            return f"Both give {a['score']} marks."
+        return (
+            f"Evaluator A gives {a['score']} marks: {a['justification']} "
+            f"Evaluator B gives {b['score']} marks: {b['justification']}"
+        )

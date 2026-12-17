@@ -93,6 +93,7 @@ async def change(
             administrator_id=administrator.id,
             defaults=services.defaults,
             models=services.models,
+            has_advisor=services.has_advisor,
             now=await database_time(connection),
         )
 

@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.intake.storage import LocalStorage
+from e2e.evaluators import ScriptedAdvisor
 from e2e.fill import TITLE, fill
 from e2e.recorded import recorded_evaluators
 from tests.support.api import application, client
@@ -31,7 +32,14 @@ async def test_every_demo_project_ends_where_it_should(
         who = people.setdefault(email, uuid.uuid4())
         return bearer(who, email)["Authorization"].removeprefix("Bearer ")
 
-    worker = config("", "", evaluators=recorded_evaluators(), storage=storage)
+    worker = config(
+        "",
+        "",
+        evaluators=recorded_evaluators(),
+        storage=storage,
+        advisor=ScriptedAdvisor(),
+        advisor_enabled=True,
+    )
     stop = asyncio.Event()
     async with client(application(engine=app_engine, root=tmp_path)) as api:
         people["organizer@demo.test"] = (await person(engine, api, "Olga", "ORGANIZER")).id
@@ -63,3 +71,18 @@ async def test_every_demo_project_ends_where_it_should(
     assert all(row["has_judge"] for row in results if row["decision"] == "MANUAL_REVIEW")
     [hackathon] = await rows(engine, "SELECT title, state FROM hackathons")
     assert (hackathon["title"], hackathon["state"]) == (TITLE, "EVALUATION")
+    # Where two valid answers differ, the judge has a brief, and every one of them keeps the rules.
+    briefs = await rows(
+        engine,
+        "SELECT s.title, b.status, b.problem FROM judge_briefs b JOIN evaluation_jobs j "
+        "ON j.id = b.job_id JOIN submissions s ON s.id = j.submission_id ORDER BY s.submitted_at",
+    )
+    assert [tuple(row.values()) for row in briefs] == [
+        (title, "READY", None)
+        for title in (
+            "Night Bus Board",
+            "Canteen Waste Watch",
+            "Attendance Scanner",
+            "Solar Charging Bench",
+        )
+    ]

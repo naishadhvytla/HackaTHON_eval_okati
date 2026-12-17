@@ -41,6 +41,39 @@ describe("the comparison", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
+  test("a brief says that an AI wrote it, and comes after both evaluations", async () => {
+    const brief = {
+      model: "adviser",
+      criteria: [
+        {
+          criterion_id: "C1",
+          difference: "A looks at the <b>test</b>, B at the idea.",
+          a_relies_on: ["F1:p1:1"],
+          b_relies_on: ["F9:gone:1"],
+        },
+      ],
+      open_questions: ["Was the test done on campus?"],
+    };
+    await show(review({ brief }), "JUDGE");
+    const summary = screen.getByText("Where the two differ, in short");
+    const details = summary.closest("details")!;
+    expect(details.open).toBe(false);
+    const comparison = screen.getByRole("region", { name: "Criterion by criterion" });
+    const isAfter = comparison.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(isAfter).not.toBe(0);
+    await userEvent.click(summary);
+    expect(details.textContent).toContain("Written by an AI (adviser)");
+    expect(details.textContent).toContain("A looks at the <b>test</b>, B at the idea.");
+    expect(details.textContent).toContain("Was the test done on campus?");
+    await userEvent.click(screen.getByRole("button", { name: /^F1:p1:1\s+in the brief/ }));
+    expect(screen.getByRole("dialog").textContent).toContain("It <b>works</b>.");
+  });
+
+  test("without a brief there is no empty place for it", async () => {
+    await show(review(), "JUDGE");
+    expect(screen.queryByText("Where the two differ, in short")).toBeNull();
+  });
+
   test("shows every part that could not be read once", async () => {
     const issues = ["F1:CORRUPT", "F2:ENCRYPTED"];
     await show(review({ issues, reasons: ["BUDGET_CAP", "EVIDENCE_INCOMPLETE:F1:CORRUPT"] }));

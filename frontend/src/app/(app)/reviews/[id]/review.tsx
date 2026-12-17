@@ -16,6 +16,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Notice, Problem } from "@/components/ui/notice";
 import { reasonInWords } from "@/lib/reasons";
 
+import { Brief } from "./brief";
 import { Comparison } from "./comparison";
 import { CorrectionForm } from "./correction-form";
 import { DecisionForm } from "./decision-form";
@@ -81,6 +82,7 @@ export function ReviewPage({ jobId }: { jobId: string }) {
           <Why review={review} />
           <Comparison review={review} onOpen={open} />
           <EvaluatorNotes review={review} />
+          <Brief review={review} onOpen={open} />
           <ProjectItself submissionId={review.submission_id} />
         </div>
         <aside

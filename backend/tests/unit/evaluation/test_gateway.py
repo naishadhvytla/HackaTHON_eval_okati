@@ -6,7 +6,13 @@ from typing import Any
 import pytest
 
 from app.config import Settings
-from app.evaluation.gateway import build_client, build_live_evaluators, policy_from
+from app.evaluation.gateway import (
+    build_client,
+    build_live_advisor,
+    build_live_evaluators,
+    policy_from,
+)
+from app.extensions.brief import BRIEF_SCHEMA
 
 LIVE: dict[str, Any] = {
     "evaluator_a_model": "claude-haiku-5-5",
@@ -42,6 +48,15 @@ def test_each_evaluator_gets_its_own_client_and_model() -> None:
     evaluator_a, evaluator_b = build_live_evaluators(settings())
     assert (evaluator_a.model, evaluator_b.model) == ("claude-haiku-5-5", "gpt-6-luna")
     assert evaluator_a._client is not evaluator_b._client
+
+
+def test_the_writer_of_the_briefs_has_its_own_model_client_and_schema() -> None:
+    advisor = build_live_advisor(settings(advisor_model="adviser"))
+    assert advisor is not None
+    assert advisor.model == "adviser"
+    assert advisor._schema is BRIEF_SCHEMA
+    assert build_live_evaluators(settings())[0]._schema is not BRIEF_SCHEMA
+    assert build_live_advisor(settings()) is None
 
 
 def test_policy_comes_from_settings() -> None:

@@ -48,6 +48,8 @@ test("from a new hackathon to the released results", async ({ browser }) => {
   await expect(judge.getByRole("dialog")).toContainText("The average wait fell from 25 to 14");
   await judge.getByRole("button", { name: "Close" }).click();
   await expect(judge.getByRole("button", { name: /^F1:/ }).first()).toBeFocused();
+  await judge.getByText("Where the two differ, in short").click();
+  await expect(judge.getByText("Written by an AI (scripted-brief)")).toBeVisible();
   await judge.getByLabel("Final score").fill("84.5");
   await judge.getByLabel("Reason for this score").fill("The measurements support a score between both.");
   await judge.getByLabel("Comment for the team (optional)").fill("Good measurements.");

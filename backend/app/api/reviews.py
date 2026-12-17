@@ -155,6 +155,21 @@ class CorrectionView(BaseModel):
     corrected_at: AwareDatetime
 
 
+class BriefCriterionView(BaseModel):
+    criterion_id: str
+    difference: str
+    a_relies_on: list[str]
+    b_relies_on: list[str]
+
+
+class BriefView(BaseModel):
+    """Written by a third AI for the judge. It has no marks of its own (DEC-127)."""
+
+    model: str
+    criteria: list[BriefCriterionView]
+    open_questions: list[str]
+
+
 class ReviewView(BaseModel):
     job_id: uuid.UUID
     submission_id: uuid.UUID
@@ -174,6 +189,7 @@ class ReviewView(BaseModel):
     evaluation_b: EvaluationView
     criteria: list[CriterionView]
     evidence: list[EvidenceView]
+    brief: BriefView | None
     decision: DecisionView | None
     spot_check: SpotCheckView | None
     corrections: list[CorrectionView]
@@ -259,6 +275,7 @@ def _view(review: Review) -> ReviewView:
         evaluation_b=_evaluation(review.evaluations["B"]),
         criteria=_criteria(review),
         evidence=[EvidenceView(**unit) for unit in review.package.get("units", [])],
+        brief=review.brief and BriefView(model=review.brief.model, **review.brief.content),
         decision=decision
         and DecisionView(
             final_score=number(decision.final_score),

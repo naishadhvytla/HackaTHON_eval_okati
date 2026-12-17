@@ -79,6 +79,7 @@ export function review(changes: Partial<Review> = {}): Review {
     corrections: [],
     is_text_deleted: false,
     issues: [],
+    brief: null,
     ...changes,
   };
 }

@@ -22,7 +22,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app import config as app_config
 from app.config import ConfigurationError, Settings
 from app.db.engine import build_engine
-from app.evaluation.gateway import build_client, build_live_evaluators, policy_from
+from app.evaluation.gateway import (
+    build_client,
+    build_live_advisor,
+    build_live_evaluators,
+    policy_from,
+)
 from app.intake.github import github_client
 from app.intake.storage import FileStorage, open_storage
 from app.notifications.mail import Mailer, open_mailer
@@ -66,6 +71,8 @@ async def _serve(
             policy=policy_from(settings),
             prices=settings.model_prices_json,
             auto_finalization_enabled=settings.auto_finalization_enabled,
+            advisor=build_live_advisor(settings, tracked_client),
+            advisor_enabled=settings.advisor_enabled,
             concurrency=settings.max_concurrent_evaluations,
         )
         site = settings.cors_allowed_origins[0]

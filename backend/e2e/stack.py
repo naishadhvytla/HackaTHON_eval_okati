@@ -41,7 +41,7 @@ from app.intake.storage import LocalStorage
 from app.reports.benchmark import measure
 from app.startup import configure_logging
 from e2e.auth import AuthServer, create_auth_app
-from e2e.evaluators import ScriptedEvaluator
+from e2e.evaluators import ScriptedAdvisor, ScriptedEvaluator
 from e2e.fill import fill
 from e2e.recorded import RecordedEvaluator, recorded_evaluators
 from worker.runner import WorkerConfig, run_worker
@@ -176,6 +176,7 @@ async def _serve(folder: Path) -> None:
         app_env="development",
         cors_allowed_origins=(PAGE,),
         auto_finalization_enabled=True,
+        advisor_enabled=True,
         evaluator_a_model=MODELS[0],
         evaluator_b_model=MODELS[1],
     )
@@ -186,6 +187,7 @@ async def _serve(folder: Path) -> None:
         tokens=TokenVerifier(server.issuer, httpx.AsyncClient()),
         defaults=defaults_from(settings),
         models=MODELS,
+        has_advisor=True,
     )
     worker = WorkerConfig(
         evaluators=_evaluators(),
@@ -196,6 +198,8 @@ async def _serve(folder: Path) -> None:
             retry=RetryPolicy(backoff_base_seconds=0.1, backoff_jitter_seconds=0)
         ),
         auto_finalization_enabled=True,
+        advisor=ScriptedAdvisor(),
+        advisor_enabled=True,
         poll_seconds=0.5,
     )
     stop = asyncio.Event()

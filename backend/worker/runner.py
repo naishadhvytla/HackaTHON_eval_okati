@@ -70,6 +70,8 @@ from app.evaluation.results import (
     valid_output,
 )
 from app.evaluation.retry import RetryPolicy
+from app.evaluation.routing import Route
+from app.extensions.brief import Disagreement
 from app.extensions.checks import ExtraChecks, extra_reasons
 from app.intake.gather import STORAGE_SECONDS, NotReadyError, gather, may_be_our_fault
 from app.intake.github import TOTAL_SECONDS
@@ -78,6 +80,7 @@ from app.intake.sandbox import DEFAULT_TIMEOUT_SECONDS
 from app.intake.storage import FileReader
 from app.package.hashing import package_hash, rubric_fingerprint
 from app.package.models import FrozenPackage
+from worker.briefing import BriefRequest, write_brief
 from worker.building import BUILD_SECONDS, build_apart
 
 SAVE_MARGIN: Final = timedelta(seconds=60)
@@ -104,6 +107,8 @@ class WorkerConfig:
     prices: Mapping[str, ModelPrice] = field(default_factory=dict)
     auto_finalization_enabled: bool = False
     extra_checks: ExtraChecks = field(default_factory=ExtraChecks)
+    advisor: EvaluatorAdapter | None = None  # writes the briefs for judges
+    advisor_enabled: bool = False
     concurrency: int = 4
     poll_seconds: float = 2.0
     error_seconds: float = 15.0
@@ -210,6 +215,7 @@ async def _with_settings(engine: AsyncEngine, config: WorkerConfig) -> WorkerCon
         auto_finalization_enabled=config.auto_finalization_enabled,
         criterion_gap_limit=policy.gap_limit,
         llm_max_attempts=policy.retry.max_attempts,
+        advisor_enabled=config.advisor_enabled,
     )
     async with engine.connect() as connection:
         now = await load_configuration(connection, defaults, config.models)
@@ -218,6 +224,7 @@ async def _with_settings(engine: AsyncEngine, config: WorkerConfig) -> WorkerCon
         config,
         auto_finalization_enabled=now.auto_finalization_enabled,
         extra_checks=now.extra_checks,
+        advisor_enabled=now.advisor_enabled,
         policy=replace(policy, retry=retry, gap_limit=now.criterion_gap_limit),
     )
 
@@ -375,6 +382,45 @@ async def _run(engine: AsyncEngine, config: WorkerConfig, job: ClaimedJob, clock
     else:
         result, cost_change = checked, Decimal(0)
 
+    if await _save(engine, config, job, context, result, cost_change, clock) is not result:
+        return
+    if isinstance(checked, _Approved):
+        await _brief(engine, config, job, context, checked.package, result, clock)
+
+
+async def _brief(  # noqa: PLR0913, PLR0917 - one argument per fact about the finished job
+    engine: AsyncEngine,
+    config: WorkerConfig,
+    job: ClaimedJob,
+    context: JobContext,
+    package: FrozenPackage,
+    result: JobResult,
+    clock: Clock,
+) -> None:
+    """Only for a judge, and only if there are two valid answers to compare."""
+    a, b = valid_output(result.run_a), valid_output(result.run_b)
+    is_for_judge = result.routing.route is Route.MANUAL_REVIEW
+    if not config.advisor_enabled or config.advisor is None or not is_for_judge:
+        return
+    if a is None or b is None:
+        return
+    request = BriefRequest(
+        job.id, context.hackathon_id, context.budget_cap, Disagreement(package, a, b)
+    )
+    await write_brief(engine, request, config.advisor, config.prices, clock)
+
+
+async def _save(  # noqa: PLR0913, PLR0917 - one argument per fact about the finished job
+    engine: AsyncEngine,
+    config: WorkerConfig,
+    job: ClaimedJob,
+    context: JobContext,
+    result: JobResult,
+    cost_change: Decimal | None,
+    clock: Clock,
+) -> JobResult:
+    """Return what was stored in the end: the result, or that it could not be stored."""
+
     async def save(final: JobResult) -> None:
         async with engine.begin() as connection:
             now = await clock(connection)
@@ -402,10 +448,12 @@ async def _run(engine: AsyncEngine, config: WorkerConfig, job: ClaimedJob, clock
             problem = describe_error(exc)
             logger.warning("job %s: the result was not saved: %s", job.id, problem)
         else:
-            return
+            return result
         if wait is not None:
             await asyncio.sleep(wait)
-    await save(not_verified(f"the result could not be stored: {problem}", context.issues))
+    unsaved = not_verified(f"the result could not be stored: {problem}", context.issues)
+    await save(unsaved)
+    return unsaved
 
 
 async def process_next(

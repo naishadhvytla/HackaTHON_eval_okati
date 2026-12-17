@@ -59,6 +59,7 @@ def application(
         defaults=defaults_from(configured),
         models=(configured.evaluator_a_model, configured.evaluator_b_model),
         prices=configured.model_prices_json,
+        has_advisor=bool(configured.advisor_model),
     )
     return create_app(configured, services)
 
