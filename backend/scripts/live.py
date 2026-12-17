@@ -56,7 +56,10 @@ def live_setup(*, store: bool) -> Setup:
     )
 
 
-def check_cost(prepared: Sequence[Prepared], setup: Setup, limit: Decimal) -> None:
+def check_cost(
+    prepared: Sequence[Prepared], setup: Setup, limit: Decimal, *, factor: int = 1
+) -> None:
+    """``factor`` is for scripts that ask more than once about each submission."""
     cost = worst_case(
         prepared,
         prices=setup.prices,
@@ -66,6 +69,7 @@ def check_cost(prepared: Sequence[Prepared], setup: Setup, limit: Decimal) -> No
     if cost is None:
         msg = "The cost is unknown. Add the prices of both models to MODEL_PRICES_JSON."
         raise StoppedError(msg)
+    cost *= factor
     print(f"{len(prepared)} submissions. This can cost up to {cost:.2f} US dollars.", flush=True)
     if cost > limit:
         msg = f"That is above the limit of {limit} (--max-cost)."

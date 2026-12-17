@@ -47,7 +47,7 @@ DEFAULT_MAX_COST: Final = Decimal(10)
 _MAX_PACKAGE_CHARS: Final = 120_000
 
 
-def _scripted() -> Setup:
+def scripted_setup() -> Setup:
     from e2e.evaluators import ScriptedEvaluator  # noqa: PLC0415 - never loaded for a real run
 
     evaluators = (
@@ -169,7 +169,7 @@ def _run(args: argparse.Namespace) -> int:
     if args.store and (args.scripted or args.limit is not None):
         msg = "Only a complete run with the real models can be stored."
         raise StoppedError(msg)
-    setup = _scripted() if args.scripted else live_setup(store=args.store)
+    setup = scripted_setup() if args.scripted else live_setup(store=args.store)
     gold = load_gold_set(args.folder)
     title = args.folder.name
     if args.limit is not None:
@@ -190,7 +190,7 @@ def _run(args: argparse.Namespace) -> int:
     return 0
 
 
-def _dollars(value: str) -> Decimal:
+def dollars(value: str) -> Decimal:
     try:
         amount = Decimal(value)
     except InvalidOperation:
@@ -214,7 +214,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--scripted", action="store_true", help="no AI; only to try the script")
     parser.add_argument("--limit", type=_count, help="only the first submissions")
     parser.add_argument("--store", action="store_true", help="put the run into the database")
-    parser.add_argument("--max-cost", type=_dollars, default=DEFAULT_MAX_COST, help="US dollars")
+    parser.add_argument("--max-cost", type=dollars, default=DEFAULT_MAX_COST, help="US dollars")
     args = parser.parse_args(argv)
     try:
         return _run(args)

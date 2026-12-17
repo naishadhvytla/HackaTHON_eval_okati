@@ -35,7 +35,7 @@ class ScriptedEvaluator:
     is_second: bool
 
     async def call(self, messages: list[Message]) -> CallResult:
-        prompt = messages[-1]["content"]
+        prompt = messages[1]["content"]  # the submission, also in a second round
         title = title_of(prompt)
         if self.is_second and "timeout" in title:
             raise EvaluatorCallError(FailureKind.TIMEOUT)
