@@ -243,7 +243,10 @@ describe("settings", () => {
   });
 
   test("says when scoring without a judge is switched on but has no effect", async () => {
-    serve({ "GET /admin/settings": { settings: [setting("auto_finalization_enabled", "true", "false")] } });
+    serve({
+      "GET /admin/settings": { settings: [setting("auto_finalization_enabled", "true", "false")] },
+      "GET /admin/benchmarks": { runs: [] },
+    });
     renderPage(<Settings />);
     expect(await screen.findByText(/switched on but has no effect/)).toBeDefined();
   });
@@ -254,6 +257,7 @@ describe("settings", () => {
     const fields = [{ field: "justification", message: "Please write at least 30 characters." }];
     serve({
       "GET /admin/settings": { settings: [setting("spot_check_share", "0.10")] },
+      "GET /admin/benchmarks": { runs: [] },
       [route]: refusal("VALIDATION_FAILED", "Not valid.", 422, fields),
     });
     renderPage(<Settings />);

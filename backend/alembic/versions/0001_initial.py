@@ -49,6 +49,8 @@ APPEND_ONLY = (
     "corrections",
     "evaluation_packages",
     "config_changes",
+    "benchmark_runs",
+    "benchmark_approvals",
 )
 MUTABLE = (
     "users",
@@ -65,7 +67,6 @@ MUTABLE = (
     "review_assignments",
     "spot_checks",
     "notification_outbox",
-    "benchmark_runs",
 )
 
 FORBID_CHANGE = """
@@ -704,6 +705,22 @@ BEGIN
 END
 $$;
 """
+# A run that misses a target needs an exception with a reason, and only such a run may have one.
+GUARD_BENCHMARK_APPROVAL = """
+CREATE FUNCTION guard_benchmark_approval() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM public.benchmark_runs
+        WHERE id = NEW.run_id AND meets_all = (NEW.justification IS NULL))
+    THEN
+        RAISE EXCEPTION 'benchmark run % cannot be approved this way', NEW.run_id
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    NEW.approved_at := clock_timestamp();
+    RETURN NEW;
+END
+$$;
+"""
 # Each correction names the score it replaces. The lock makes two at once wait for each other.
 GUARD_CORRECTION = """
 CREATE FUNCTION guard_correction() RETURNS trigger
@@ -895,7 +912,12 @@ PERSONAL: dict[str, tuple[str, ...]] = {
     ),
     "notification_outbox": ("false", _in("recipient_id", "visible_people"), "false"),
     "audit_logs": ("false", "true"),
+    # Drawing the spot check needs the present settings, which depend on an approved run.
     "benchmark_runs": ("(SELECT public.holds('ORGANIZER'))", "false"),
+    "benchmark_approvals": (
+        "(SELECT public.holds('ORGANIZER'))",
+        f"approved_by = {ME} AND (SELECT public.holds('ADMINISTRATOR'))",
+    ),
     # Drawing the spot check needs the present share.
     "config_changes": ("(SELECT public.holds('ORGANIZER'))", "false"),
 }
@@ -923,6 +945,7 @@ FUNCTIONS = {
     "guard_spot_check": GUARD_SPOT_CHECK,
     "guard_correction": GUARD_CORRECTION,
     "guard_config_change": GUARD_CONFIG_CHANGE,
+    "guard_benchmark_approval": GUARD_BENCHMARK_APPROVAL,
     "guard_submission_by_person": GUARD_SUBMISSION_BY_PERSON,
     "guard_job_by_person": GUARD_JOB_BY_PERSON,
 }
@@ -1009,6 +1032,12 @@ def _create_triggers() -> None:
     )
     _trigger("spot_checks_once", "BEFORE INSERT OR UPDATE", "spot_checks", "guard_spot_check")
     _trigger("config_changes_now", "BEFORE INSERT", "config_changes", "guard_config_change")
+    _trigger(
+        "benchmark_approvals_fit",
+        "BEFORE INSERT",
+        "benchmark_approvals",
+        "guard_benchmark_approval",
+    )
     _trigger("spot_checks_no_delete", "BEFORE DELETE", "spot_checks", "forbid_change")
     _trigger("corrections_in_order", "BEFORE INSERT", "corrections", "guard_correction")
     _trigger("hackathons_task", "BEFORE UPDATE", "hackathons", "guard_hackathon")
@@ -1073,6 +1102,26 @@ def upgrade() -> None:
         sa.UniqueConstraint("row_hash", name=op.f("uq_audit_logs_row_hash")),
     )
     op.create_table(
+        "benchmark_runs",
+        sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
+        sa.Column("model_a", sa.Text(), nullable=False),
+        sa.Column("model_b", sa.Text(), nullable=False),
+        sa.Column("prompt_version", sa.Text(), nullable=False),
+        sa.Column("gold_set", sa.Text(), nullable=False),
+        sa.Column("metrics", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("meets_all", sa.Boolean(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.CheckConstraint(
+            "gold_set ~ '^[0-9a-f]{64}$'", name=op.f("ck_benchmark_runs_gold_set_is_sha256")
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_benchmark_runs")),
+    )
+    op.create_table(
         "users",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("email", sa.Text(), nullable=False),
@@ -1086,6 +1135,43 @@ def upgrade() -> None:
     )
     op.create_index(
         "uq_users_email_lower", "users", [sa.literal_column("lower(email)")], unique=True
+    )
+    op.create_table(
+        "benchmark_approvals",
+        sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
+        sa.Column("run_id", sa.Uuid(), nullable=False),
+        sa.Column("approved_by", sa.Uuid(), nullable=False),
+        sa.Column("justification", sa.Text(), nullable=True),
+        sa.Column(
+            "approved_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.CheckConstraint(
+            "char_length(btrim(justification, E' \\t\\r\\n')) >= 30",
+            name=op.f("ck_benchmark_approvals_justification_min_length"),
+        ),
+        sa.ForeignKeyConstraint(
+            ["approved_by"],
+            ["users.id"],
+            name=op.f("fk_benchmark_approvals_approved_by_users"),
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ["run_id"],
+            ["benchmark_runs.id"],
+            name=op.f("fk_benchmark_approvals_run_id_benchmark_runs"),
+            ondelete="RESTRICT",
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_benchmark_approvals")),
+        sa.UniqueConstraint("run_id", name=op.f("uq_benchmark_approvals_run_id")),
+    )
+    op.create_index(
+        op.f("ix_benchmark_approvals_approved_by"),
+        "benchmark_approvals",
+        ["approved_by"],
+        unique=False,
     )
     op.create_table(
         "config_changes",
@@ -1262,41 +1348,6 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("user_id", "role", name=op.f("pk_user_roles")),
     )
     op.create_index(op.f("ix_user_roles_granted_by"), "user_roles", ["granted_by"], unique=False)
-    op.create_table(
-        "benchmark_runs",
-        sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
-        sa.Column("hackathon_id", sa.Uuid(), nullable=True),
-        sa.Column("model_a", sa.Text(), nullable=False),
-        sa.Column("model_b", sa.Text(), nullable=False),
-        sa.Column("metrics", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
-        sa.Column("accepted", sa.Boolean(), server_default="false", nullable=False),
-        sa.Column("accepted_by", sa.Uuid(), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.ForeignKeyConstraint(
-            ["accepted_by"],
-            ["users.id"],
-            name=op.f("fk_benchmark_runs_accepted_by_users"),
-            ondelete="RESTRICT",
-        ),
-        sa.ForeignKeyConstraint(
-            ["hackathon_id"],
-            ["hackathons.id"],
-            name=op.f("fk_benchmark_runs_hackathon_id_hackathons"),
-            ondelete="RESTRICT",
-        ),
-        sa.PrimaryKeyConstraint("id", name=op.f("pk_benchmark_runs")),
-    )
-    op.create_index(
-        op.f("ix_benchmark_runs_accepted_by"), "benchmark_runs", ["accepted_by"], unique=False
-    )
-    op.create_index(
-        op.f("ix_benchmark_runs_hackathon_id"), "benchmark_runs", ["hackathon_id"], unique=False
-    )
     op.create_table(
         "rubrics",
         sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
@@ -2083,9 +2134,6 @@ def downgrade() -> None:
     )
     op.drop_index(op.f("ix_rubrics_approved_by"), table_name="rubrics")
     op.drop_table("rubrics")
-    op.drop_index(op.f("ix_benchmark_runs_hackathon_id"), table_name="benchmark_runs")
-    op.drop_index(op.f("ix_benchmark_runs_accepted_by"), table_name="benchmark_runs")
-    op.drop_table("benchmark_runs")
     op.drop_index(op.f("ix_user_roles_granted_by"), table_name="user_roles")
     op.drop_table("user_roles")
     op.drop_table("user_profiles")
@@ -2100,8 +2148,11 @@ def downgrade() -> None:
     op.drop_table("hackathons")
     op.drop_index(op.f("ix_config_changes_changed_by"), table_name="config_changes")
     op.drop_table("config_changes")
+    op.drop_index(op.f("ix_benchmark_approvals_approved_by"), table_name="benchmark_approvals")
+    op.drop_table("benchmark_approvals")
     op.drop_index("uq_users_email_lower", table_name="users")
     op.drop_table("users")
+    op.drop_table("benchmark_runs")
     op.drop_table("audit_logs")
     for function in FUNCTIONS:
         op.execute(f"DROP FUNCTION IF EXISTS {function}")

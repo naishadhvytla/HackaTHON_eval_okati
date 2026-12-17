@@ -31,6 +31,8 @@ EXPECTED = {
     # DEC-36
     "evaluation_packages", "review_assignments", "spot_checks", "notification_outbox",
     "benchmark_runs", "config_changes",
+    # DEC-119
+    "benchmark_approvals",
 }  # fmt: skip
 
 

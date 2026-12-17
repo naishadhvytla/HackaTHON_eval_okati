@@ -145,3 +145,34 @@ def test_a_wrong_configuration_is_explained(
     monkeypatch.setattr(gold_benchmark, "load_settings", broken)
     assert gold_benchmark.main([str(folder)]) == 2
     assert "LLM_BASE_URL is wrong" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("option", [["--scripted"], ["--limit", "1"]])
+def test_only_a_complete_live_run_can_be_stored(
+    folder: Path, capsys: pytest.CaptureFixture[str], option: list[str]
+) -> None:
+    assert gold_benchmark.main([str(folder), "--store", *option]) == 2
+    assert "Only a complete run with the real models can be stored." in capsys.readouterr().out
+    assert not (folder / "runs").exists()
+
+
+@pytest.mark.parametrize(
+    ("address", "message"),
+    [
+        (None, "Set DATABASE_URL"),
+        (SecretStr("postgresql+asyncpg://x:y@127.0.0.1:1/z"), "The database cannot be reached"),
+    ],
+)
+def test_a_database_that_does_not_work_is_noticed_before_anything_costs_money(
+    folder: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    address: SecretStr | None,
+    message: str,
+) -> None:
+    monkeypatch.setattr(gold_benchmark, "load_settings", lambda: settings(database_url=address))
+    assert gold_benchmark.main([str(folder), "--store"]) == 2
+    printed = capsys.readouterr().out
+    assert message in printed
+    assert "Nothing was sent." in printed
+    assert not (folder / "runs").exists()

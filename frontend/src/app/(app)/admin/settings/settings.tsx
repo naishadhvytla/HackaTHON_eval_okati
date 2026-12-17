@@ -12,6 +12,8 @@ import { Notice, Problem } from "@/components/ui/notice";
 import { moment } from "@/lib/dates";
 import { useWork } from "@/lib/use-work";
 
+import { Benchmarks } from "./benchmarks";
+
 type Setting = Schema["SettingView"];
 
 const WORDS: Record<Schema["Setting"], { title: string; text: string }> = {
@@ -54,6 +56,7 @@ export function Settings() {
         {data?.settings.map((setting) => (
           <OneSetting key={`${setting.key} ${setting.value}`} setting={setting} />
         ))}
+        <Benchmarks />
       </div>
     </>
   );

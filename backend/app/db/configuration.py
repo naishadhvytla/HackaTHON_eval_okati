@@ -20,7 +20,8 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.audit.store import append_audit
-from app.db.models import benchmark_runs, config_changes
+from app.db.benchmarks import is_benchmarked
+from app.db.models import config_changes
 from app.domain.refusals import RefusedError, WrongInputError
 from app.domain.roles import Role
 from app.domain.settings import Setting
@@ -88,19 +89,11 @@ async def load_configuration(
     }
     present = replace(defaults, **values)
     if present.auto_finalization_enabled and not await is_benchmarked(connection, models):
-        logger.warning("automatic finalization is off: no accepted benchmark of these models")
+        logger.warning(
+            "automatic finalization is off: no accepted benchmark of these models and prompt"
+        )
         return replace(present, auto_finalization_enabled=False)
     return present
-
-
-async def is_benchmarked(connection: AsyncConnection, models: tuple[str, str]) -> bool:
-    found = await connection.execute(
-        select(benchmark_runs.c.id)
-        .where(benchmark_runs.c.model_a == models[0], benchmark_runs.c.model_b == models[1])
-        .where(benchmark_runs.c.accepted)
-        .limit(1)
-    )
-    return found.first() is not None
 
 
 async def change_setting(  # noqa: PLR0913 - which setting, to what, why, by whom and when
@@ -126,7 +119,7 @@ async def change_setting(  # noqa: PLR0913 - which setting, to what, why, by who
         raise RefusedError(msg)
     is_turned_on = setting is Setting.AUTO_FINALIZATION and wanted is True
     if is_turned_on and not await is_benchmarked(connection, models):
-        msg = "This needs an accepted benchmark of the present models first."
+        msg = "This needs an accepted benchmark of the present models and prompt first."
         raise RefusedError(msg)
     await connection.execute(
         insert(config_changes).values(

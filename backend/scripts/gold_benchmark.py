@@ -8,7 +8,11 @@ the run can cost at most, and sends nothing if that is above ``--max-cost``.
 Everything is kept in ``<folder>/runs/<time>``: the report, the numbers, and every answer as it
 came. Real submissions are in there, so it must stay out of git, like all of ``gold/data``.
 
+With ``--store`` the numbers also go into the database. An administrator then finds the run on the
+page with the settings, and can accept it.
+
 Exit code 0: the run is complete, whether or not the targets are met. 2: nothing was sent.
+3: the run is complete, but it could not be stored.
 """
 
 import argparse
@@ -22,7 +26,13 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Final
 
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine
+
 from app.config import ConfigurationError, ModelPrice, load_settings
+from app.db.benchmarks import record_run
+from app.db.engine import build_engine, describe_error
+from app.db.jobs import database_time
 from app.evaluation.adapters import EvaluatorAdapter
 from app.evaluation.gateway import build_live_evaluators, policy_from
 from app.evaluation.orchestrator import EvaluationPolicy
@@ -50,6 +60,7 @@ class _Setup:
     concurrent: int
     max_chars: int
     is_live: bool
+    database: AsyncEngine | None = None
 
     @property
     def models(self) -> tuple[str, str]:
@@ -74,7 +85,7 @@ def _scripted() -> _Setup:
     )
 
 
-def _live() -> _Setup:
+def _live(*, store: bool) -> _Setup:
     try:
         settings = load_settings()
     except ConfigurationError as exc:
@@ -83,7 +94,11 @@ def _live() -> _Setup:
     if settings.evaluator_mode != "live":
         msg = "Set EVALUATOR_MODE=live, LLM_BASE_URL and LLM_API_KEY in .env, or use --scripted."
         raise _StoppedError(msg)
+    if store and settings.database_url is None:
+        msg = "Set DATABASE_URL in .env, or leave out --store."
+        raise _StoppedError(msg)
     return _Setup(
+        database=build_engine(settings) if store else None,
         evaluators=build_live_evaluators(settings),
         policy=policy_from(settings),
         prices=settings.model_prices_json,
@@ -176,16 +191,58 @@ def _finish(  # noqa: PLR0913 - what identifies the run
     return measured
 
 
-def _run(args: argparse.Namespace) -> None:
-    setup = _scripted() if args.scripted else _live()
+async def _store(
+    engine: AsyncEngine, measured: Measured, gold: GoldSet, models: tuple[str, str]
+) -> None:
+    try:
+        async with engine.begin() as connection:
+            await record_run(
+                connection,
+                measured,
+                models=models,
+                prompt_version=PROMPT_VERSION,
+                gold_set=gold.fingerprint,
+                now=await database_time(connection),
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _check_database(engine: AsyncEngine) -> None:
+    """Before anything costs money."""
+    try:
+        async with engine.connect() as connection:
+            await database_time(connection)
+    except (OSError, SQLAlchemyError) as exc:
+        msg = f"The database cannot be reached: {describe_error(exc)}"
+        raise _StoppedError(msg) from None
+    finally:
+        await engine.dispose()
+
+
+def _run(args: argparse.Namespace) -> int:
+    if args.store and (args.scripted or args.limit is not None):
+        msg = "Only a complete run with the real models can be stored."
+        raise _StoppedError(msg)
+    setup = _scripted() if args.scripted else _live(store=args.store)
     gold = load_gold_set(args.folder)
     title = args.folder.name
     if args.limit is not None:
         gold = replace(gold, items=gold.items[: args.limit])
         title += f" (only the first {args.limit})"
+    if setup.database is not None:
+        asyncio.run(_check_database(setup.database))
     started = datetime.now(UTC)
     results, outcomes = asyncio.run(_evaluate(gold, args.folder, setup, args.max_cost, started))
-    _finish(results, outcomes, gold=gold, setup=setup, title=title, started=started)
+    measured = _finish(results, outcomes, gold=gold, setup=setup, title=title, started=started)
+    if setup.database is not None:
+        try:
+            asyncio.run(_store(setup.database, measured, gold, setup.models))
+        except (OSError, SQLAlchemyError) as exc:
+            print(f"The run could not be stored: {describe_error(exc)}")
+            return 3
+        print("The run is stored. An administrator can decide about it in the settings.")
+    return 0
 
 
 def _dollars(value: str) -> Decimal:
@@ -211,10 +268,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("folder", type=Path, help="the gold set, for example ..\\gold\\data\\2026")
     parser.add_argument("--scripted", action="store_true", help="no AI; only to try the script")
     parser.add_argument("--limit", type=_count, help="only the first submissions")
+    parser.add_argument("--store", action="store_true", help="put the run into the database")
     parser.add_argument("--max-cost", type=_dollars, default=DEFAULT_MAX_COST, help="US dollars")
     args = parser.parse_args(argv)
     try:
-        _run(args)
+        return _run(args)
     except (_StoppedError, GoldSetError) as exc:
         print(f"{exc}\nNothing was sent.")
         return 2
@@ -223,7 +281,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"Something cannot be read at the moment ({exc}). Try again later.\nNothing was sent."
         )
         return 2
-    return 0
 
 
 if __name__ == "__main__":

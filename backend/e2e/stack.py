@@ -10,6 +10,7 @@ used for real projects: the evaluators follow a script (see ``e2e.evaluators``).
 """
 
 import asyncio
+import json
 import os
 import secrets
 import tempfile
@@ -32,9 +33,11 @@ from app.config import Settings
 from app.db.models import APP_ROLE
 from app.domain.roles import Role
 from app.evaluation.orchestrator import EvaluationPolicy
+from app.evaluation.prompts import PROMPT_VERSION
 from app.evaluation.retry import RetryPolicy
 from app.intake.github import github_client
 from app.intake.storage import LocalStorage
+from app.reports.benchmark import measure
 from app.startup import configure_logging
 from e2e.auth import AuthServer, create_auth_app
 from e2e.evaluators import ScriptedEvaluator
@@ -117,12 +120,24 @@ async def _fill(server: AuthServer) -> AsyncEngine:
                     text("INSERT INTO user_roles (user_id, role) VALUES (:id, :role)"),
                     person | {"role": role.value},
                 )
+        # Scripts have no quality to measure. An exception says so, as it would for real models.
         await connection.execute(
             text(
-                "INSERT INTO benchmark_runs (model_a, model_b, metrics, accepted) "
-                "VALUES (:a, :b, '{}', true)"
+                "WITH run AS (INSERT INTO benchmark_runs "
+                "(model_a, model_b, prompt_version, gold_set, metrics, meets_all) "
+                "VALUES (:a, :b, :prompt, repeat('0', 64), CAST(:metrics AS jsonb), false) "
+                "RETURNING id) "
+                "INSERT INTO benchmark_approvals (run_id, approved_by, justification) "
+                "SELECT run.id, users.id, 'The evaluators of the demo follow a script.' "
+                "FROM run, users WHERE users.email = :admin"
             ),
-            {"a": MODELS[0], "b": MODELS[1]},
+            {
+                "a": MODELS[0],
+                "b": MODELS[1],
+                "prompt": PROMPT_VERSION,
+                "metrics": json.dumps(measure([], [], is_live=False).to_json()),
+                "admin": PEOPLE[0][0],
+            },
         )
     await owner.dispose()
     return create_async_engine(_url(DATABASE).set(username=LOGIN, password=password))

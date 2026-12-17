@@ -52,7 +52,11 @@ async def test_tc25_a_failed_audit_append_rolls_back_the_action(engine: AsyncEng
         await _act_with_an_unwritable_audit_event(engine)
     async with engine.connect() as connection:
         events = await connection.scalar(text("SELECT count(*) FROM audit_logs"))
-        actions = await connection.scalar(text("SELECT count(*) FROM users"))
+        actions = await connection.scalar(
+            text(
+                "SELECT count(*) FROM users WHERE id NOT IN (SELECT approved_by FROM benchmark_approvals)"
+            )
+        )
     assert (events, actions) == (0, 0)
 
 

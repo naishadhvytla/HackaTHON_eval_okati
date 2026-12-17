@@ -22,6 +22,7 @@ from app.audit.store import (
 )
 from app.auth.deletion import delete_account
 from app.auth.signed_in import Administrator, limited_by_person
+from app.db.benchmarks import approve_run, list_runs
 from app.db.configuration import (
     change_setting,
     latest_changes,
@@ -30,6 +31,7 @@ from app.db.configuration import (
 from app.db.jobs import database_time
 from app.db.person import as_person
 from app.domain.settings import Setting
+from app.evaluation.prompts import PROMPT_VERSION
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -91,6 +93,84 @@ async def change(
             administrator_id=administrator.id,
             defaults=services.defaults,
             models=services.models,
+            now=await database_time(connection),
+        )
+
+
+# ---------------------------------------------------------------- benchmarks
+class ApprovalView(BaseModel):
+    approved_at: AwareDatetime
+    is_exception: bool
+    justification: str | None = Field(description="Only of an exception")
+
+
+class BenchmarkView(BaseModel):
+    id: uuid.UUID
+    created_at: AwareDatetime
+    model_a: str
+    model_b: str
+    prompt_version: str
+    gold_set: str = Field(description="The fingerprint of the gold set")
+    metrics: dict[str, Any]
+    meets_all: bool = Field(description="All five targets, with a set that is large enough")
+    is_present: bool = Field(description="Whether it is about the present models and prompt")
+    approval: ApprovalView | None
+
+
+class BenchmarkList(BaseModel):
+    runs: list[BenchmarkView]
+
+
+class BenchmarkApproval(Form):
+    """Without a reason the run is accepted, with one an exception is approved."""
+
+    justification: Justification | None
+
+
+@router.get("/benchmarks")
+async def benchmarks(administrator: Administrator, services: UseServices) -> BenchmarkList:
+    async with as_person(services.engine, administrator.id) as connection:
+        rows = await list_runs(connection)
+    present = (*services.models, PROMPT_VERSION)
+    return BenchmarkList(
+        runs=[
+            BenchmarkView(
+                id=row.id,
+                created_at=row.created_at,
+                model_a=row.model_a,
+                model_b=row.model_b,
+                prompt_version=row.prompt_version,
+                gold_set=row.gold_set,
+                metrics=row.metrics,
+                meets_all=row.meets_all,
+                is_present=(row.model_a, row.model_b, row.prompt_version) == present,
+                approval=None
+                if row.approved_at is None
+                else ApprovalView(
+                    approved_at=row.approved_at,
+                    is_exception=row.justification is not None,
+                    justification=row.justification,
+                ),
+            )
+            for row in rows
+        ]
+    )
+
+
+@router.post("/benchmarks/{run_id}/approval", status_code=204)
+async def approve(
+    run_id: uuid.UUID,
+    approval: BenchmarkApproval,
+    administrator: Administrator,
+    services: UseServices,
+) -> None:
+    """After this, automatic finalization can be switched on in the settings."""
+    async with as_person(services.engine, administrator.id) as connection:
+        await approve_run(
+            connection,
+            run_id,
+            justification=approval.justification,
+            administrator_id=administrator.id,
             now=await database_time(connection),
         )
 

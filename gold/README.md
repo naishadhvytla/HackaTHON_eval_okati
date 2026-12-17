@@ -34,3 +34,9 @@ The gold set decides whether the two evaluators may ever score without a judge. 
 ```powershell
 cd backend; uv run python -m scripts.gold_benchmark ..\gold\data\<name>
 ```
+
+1. Try one submission first: add `--limit 1`. Without any AI: add `--scripted`.
+2. The script says what the run can cost at most. Above 10 US dollars it stops, unless you raise the limit with `--max-cost`.
+3. Use `--store` for the run that counts. An administrator then finds the run in the settings. If all five targets are met, the run can be accepted. If one is missed, only an exception with a written reason is possible.
+
+An accepted run counts for exactly these two models and this prompt. After a change of either, run it again.

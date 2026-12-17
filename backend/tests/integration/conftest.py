@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from alembic import command
 from app.db.models import APP_ROLE
+from tests.support.benchmarks import add_accepted
 
 BACKEND = Path(__file__).resolve().parents[2]
 TEST_DATABASE = "dual_lens_test"
@@ -82,11 +83,7 @@ async def _accept_benchmark(url: URL) -> None:
     """For the two scripted models. Without it nothing is ever finalized by the rule."""
     engine = create_async_engine(url)
     try:
-        await _run(
-            engine,
-            "INSERT INTO benchmark_runs (model_a, model_b, metrics, accepted) "
-            "VALUES ('model-a', 'model-b', '{}', true)",
-        )
+        await add_accepted(engine, ("model-a", "model-b"))
     finally:
         await engine.dispose()
 

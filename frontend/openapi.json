@@ -112,6 +112,38 @@
     "title": "Approval",
     "type": "object"
    },
+   "ApprovalView": {
+    "properties": {
+     "approved_at": {
+      "format": "date-time",
+      "title": "Approved At",
+      "type": "string"
+     },
+     "is_exception": {
+      "title": "Is Exception",
+      "type": "boolean"
+     },
+     "justification": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Only of an exception",
+      "title": "Justification"
+     }
+    },
+    "required": [
+     "approved_at",
+     "is_exception",
+     "justification"
+    ],
+    "title": "ApprovalView",
+    "type": "object"
+   },
    "AssessmentView": {
     "properties": {
      "evidence": {
@@ -189,6 +221,115 @@
      "description"
     ],
     "title": "BandDetails",
+    "type": "object"
+   },
+   "BenchmarkApproval": {
+    "additionalProperties": false,
+    "description": "Without a reason the run is accepted, with one an exception is approved.",
+    "properties": {
+     "justification": {
+      "anyOf": [
+       {
+        "maxLength": 10000,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Justification"
+     }
+    },
+    "required": [
+     "justification"
+    ],
+    "title": "BenchmarkApproval",
+    "type": "object"
+   },
+   "BenchmarkList": {
+    "properties": {
+     "runs": {
+      "items": {
+       "$ref": "#/components/schemas/BenchmarkView"
+      },
+      "title": "Runs",
+      "type": "array"
+     }
+    },
+    "required": [
+     "runs"
+    ],
+    "title": "BenchmarkList",
+    "type": "object"
+   },
+   "BenchmarkView": {
+    "properties": {
+     "approval": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ApprovalView"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "gold_set": {
+      "description": "The fingerprint of the gold set",
+      "title": "Gold Set",
+      "type": "string"
+     },
+     "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+     },
+     "is_present": {
+      "description": "Whether it is about the present models and prompt",
+      "title": "Is Present",
+      "type": "boolean"
+     },
+     "meets_all": {
+      "description": "All five targets, with a set that is large enough",
+      "title": "Meets All",
+      "type": "boolean"
+     },
+     "metrics": {
+      "additionalProperties": true,
+      "title": "Metrics",
+      "type": "object"
+     },
+     "model_a": {
+      "title": "Model A",
+      "type": "string"
+     },
+     "model_b": {
+      "title": "Model B",
+      "type": "string"
+     },
+     "prompt_version": {
+      "title": "Prompt Version",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "created_at",
+     "model_a",
+     "model_b",
+     "prompt_version",
+     "gold_set",
+     "metrics",
+     "meets_all",
+     "is_present",
+     "approval"
+    ],
+    "title": "BenchmarkView",
     "type": "object"
    },
    "ChainRequest": {
@@ -3087,6 +3228,114 @@
      }
     ],
     "summary": "Check",
+    "tags": [
+     "admin"
+    ]
+   }
+  },
+  "/admin/benchmarks": {
+   "get": {
+    "operationId": "admin_benchmarks",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BenchmarkList"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "4XX": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      },
+      "description": "The request was refused"
+     },
+     "5XX": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      },
+      "description": "The service has a problem"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Benchmarks",
+    "tags": [
+     "admin"
+    ]
+   }
+  },
+  "/admin/benchmarks/{run_id}/approval": {
+   "post": {
+    "description": "After this, automatic finalization can be switched on in the settings.",
+    "operationId": "admin_approve",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "format": "uuid",
+       "title": "Run Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BenchmarkApproval"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "4XX": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      },
+      "description": "The request was refused"
+     },
+     "5XX": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      },
+      "description": "The service has a problem"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Approve",
     "tags": [
      "admin"
     ]

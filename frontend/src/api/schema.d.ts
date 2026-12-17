@@ -86,6 +86,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/benchmarks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Benchmarks */
+        get: operations["admin_benchmarks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/benchmarks/{run_id}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve
+         * @description After this, automatic finalization can be switched on in the settings.
+         */
+        post: operations["admin_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/settings": {
         parameters: {
             query?: never;
@@ -822,6 +859,21 @@ export interface components {
             /** Fingerprint */
             fingerprint: string;
         };
+        /** ApprovalView */
+        ApprovalView: {
+            /**
+             * Approved At
+             * Format: date-time
+             */
+            approved_at: string;
+            /** Is Exception */
+            is_exception: boolean;
+            /**
+             * Justification
+             * @description Only of an exception
+             */
+            justification: string | null;
+        };
         /** AssessmentView */
         AssessmentView: {
             /** Evidence */
@@ -849,6 +901,58 @@ export interface components {
             description: string;
             /** Label */
             label: string;
+        };
+        /**
+         * BenchmarkApproval
+         * @description Without a reason the run is accepted, with one an exception is approved.
+         */
+        BenchmarkApproval: {
+            /** Justification */
+            justification: string | null;
+        };
+        /** BenchmarkList */
+        BenchmarkList: {
+            /** Runs */
+            runs: components["schemas"]["BenchmarkView"][];
+        };
+        /** BenchmarkView */
+        BenchmarkView: {
+            approval: components["schemas"]["ApprovalView"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Gold Set
+             * @description The fingerprint of the gold set
+             */
+            gold_set: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Is Present
+             * @description Whether it is about the present models and prompt
+             */
+            is_present: boolean;
+            /**
+             * Meets All
+             * @description All five targets, with a set that is large enough
+             */
+            meets_all: boolean;
+            /** Metrics */
+            metrics: {
+                [key: string]: unknown;
+            };
+            /** Model A */
+            model_a: string;
+            /** Model B */
+            model_b: string;
+            /** Prompt Version */
+            prompt_version: string;
         };
         /**
          * ChainRequest
@@ -1967,6 +2071,86 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ChainView"];
                 };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The service has a problem */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_benchmarks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BenchmarkList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The service has a problem */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BenchmarkApproval"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused */
             "4XX": {

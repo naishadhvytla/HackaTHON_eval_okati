@@ -77,6 +77,8 @@ APPEND_ONLY: Final = (
     "corrections",
     "evaluation_packages",
     "config_changes",
+    "benchmark_runs",
+    "benchmark_approvals",
 )
 
 
@@ -589,13 +591,28 @@ benchmark_runs = Table(
     "benchmark_runs",
     m,
     _pk(),
-    _fk("hackathon_id", "hackathons.id", nullable=True),
     Column("model_a", Text, nullable=False),
     Column("model_b", Text, nullable=False),
+    Column("prompt_version", Text, nullable=False),
+    Column("gold_set", Text, nullable=False),
     Column("metrics", JSONB, nullable=False),
-    Column("accepted", Boolean, nullable=False, server_default="false"),
-    _fk("accepted_by", "users.id", nullable=True),
+    # All five targets, with a set that is large enough (SRS section 12).
+    Column("meets_all", Boolean, nullable=False),
     _ts("created_at"),
+    CheckConstraint("gold_set ~ '^[0-9a-f]{64}$'", name="gold_set_is_sha256"),
+)
+# Without a justification it is an acceptance, with one an exception. A trigger decides which of the
+# two a run needs.
+benchmark_approvals = Table(
+    "benchmark_approvals",
+    m,
+    _pk(),
+    _fk("run_id", "benchmark_runs.id", index=False),
+    _fk("approved_by", "users.id"),
+    Column("justification", Text),
+    _ts("approved_at"),
+    UniqueConstraint("run_id"),
+    _min_text("justification"),
 )
 config_changes = Table(
     "config_changes",

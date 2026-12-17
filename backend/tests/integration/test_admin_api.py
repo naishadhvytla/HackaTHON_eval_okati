@@ -10,8 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.auth.accounts import NotAdministratorError
 from app.auth.deletion import delete_account
+from app.evaluation.adapters import FixtureEvaluator
 from app.verification.outcomes import FailureKind
 from tests.support.api import application, client
+from tests.support.benchmarks import add_accepted, add_run
 from tests.support.builders import A82, B85, raw_output
 from tests.support.judging import REASON, adopt, judged
 from tests.support.people import Person, person, published, submitted, team
@@ -50,19 +52,6 @@ def _change(value: str, reason: str = REASON) -> dict[str, str]:
 async def _settings(admin: Person) -> dict[str, Any]:
     answer = await admin.call("GET", "/admin/settings")
     return {setting["key"]: setting for setting in answer["settings"]}
-
-
-async def _benchmark(
-    engine: AsyncEngine, models: tuple[str, str] = ("a", "b"), *, accepted: bool = True
-) -> None:
-    await change(
-        engine,
-        "INSERT INTO benchmark_runs (model_a, model_b, metrics, accepted) "
-        "VALUES (:a, :b, '{}', :ok)",
-        a=models[0],
-        b=models[1],
-        ok=accepted,
-    )
 
 
 # ---------------------------------------------------------------- settings
@@ -133,28 +122,46 @@ async def test_auto_finalization_needs_an_accepted_benchmark_of_these_models(
     engine: AsyncEngine, admin: Person
 ) -> None:
     path = f"/admin/settings/{ON}"
-    await _benchmark(engine, accepted=False)
-    await _benchmark(engine, ("a", "another"))
+    await add_run(engine)
+    await add_accepted(engine, ("a", "another"))
     assert "benchmark" in await admin.refused("PUT", path, _change("true"))
-    await _benchmark(engine)
+    await add_accepted(engine)
     await admin.call("PUT", path, _change("true"), status=204)
     assert (await _settings(admin))[ON]["in_effect"] == "true"
-    # The page says so if the benchmark does not count any more, for example for new models.
-    await change(engine, "UPDATE benchmark_runs SET accepted = false")
+
+
+async def test_the_page_says_when_the_benchmark_does_not_count_any_more(
+    engine: AsyncEngine, admin: Person
+) -> None:
+    """It was switched on for two other models than those of now."""
+    await change(
+        engine,
+        "INSERT INTO config_changes (key, old_value, new_value, justification, changed_by) "
+        "VALUES (:key, 'false', 'true', :why, :who)",
+        key=ON,
+        why=REASON,
+        who=admin.id,
+    )
     now = (await _settings(admin))[ON]
     assert (now["value"], now["in_effect"]) == ("true", "false")
-    await admin.call("PUT", path, _change("false"), status=204)  # off is always possible
+    # Off is always possible.
+    await admin.call("PUT", f"/admin/settings/{ON}", _change("false"), status=204)
 
 
 async def test_after_a_change_of_the_models_a_judge_decides_again(
     engine: AsyncEngine, app_engine: AsyncEngine, admin: Person
 ) -> None:
     """The benchmark was about two other models than those the worker uses now."""
-    await _benchmark(engine)
+    await add_accepted(engine)
     await admin.call("PUT", f"/admin/settings/{ON}", _change("true"), status=204)
-    await change(engine, "DELETE FROM benchmark_runs WHERE model_a = 'model-a'")
     await ready(engine)
-    worker = config(raw_output(A82), raw_output(B85), auto_finalization_enabled=True)
+    newer = (
+        FixtureEvaluator("model-a", [raw_output(A82)]),
+        FixtureEvaluator("model-b-2", [raw_output(B85)]),
+    )
+    worker = config(
+        raw_output(A82), raw_output(B85), auto_finalization_enabled=True, evaluators=newer
+    )
     await process_next(app_engine, worker, clock=at(NOW))
     assert (await outcome(engine))[2] == ["AUTO_FINALIZATION_DISABLED"]
 
@@ -162,7 +169,7 @@ async def test_after_a_change_of_the_models_a_judge_decides_again(
 async def test_the_worker_uses_the_settings_of_the_moment(
     engine: AsyncEngine, app_engine: AsyncEngine, admin: Person
 ) -> None:
-    await _benchmark(engine)
+    await add_accepted(engine)
     await admin.call("PUT", f"/admin/settings/{ON}", _change("true"), status=204)
     await admin.call("PUT", "/admin/settings/criterion_gap_limit", _change("0.05"), status=204)
     await ready(engine)
@@ -275,7 +282,8 @@ async def test_an_account_without_a_history_is_deleted(
     student = await person(engine, api, "Asha Rao")
     path = f"/admin/users/{student.id}"
     assert await admin.call("DELETE", path) == {"is_deleted": True}
-    assert len(await rows(engine, "SELECT id FROM users")) == 1
+    others = "SELECT id FROM users WHERE id NOT IN (SELECT approved_by FROM benchmark_approvals)"
+    assert len(await rows(engine, others)) == 1
     await admin.refused("DELETE", path, status=404)
     await student.refused("GET", "/account", status=403)
     (event,) = await events(engine, "account.deleted")
