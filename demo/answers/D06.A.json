@@ -1,0 +1,59 @@
+{
+  "rubric_version": "v1",
+  "criteria": [
+    {
+      "criterion_id": "C1",
+      "score": 15,
+      "evidence_refs": [
+        "F1:h1:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "Students who were ill need the notes of others.",
+      "feedback": "Say how many students this concerns."
+    },
+    {
+      "criterion_id": "C2",
+      "score": 27,
+      "evidence_refs": [
+        "F1:h2:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "Upload, requests and a mark by teachers are there.",
+      "feedback": "The mark by a teacher is valuable. Show how it works."
+    },
+    {
+      "criterion_id": "C3",
+      "score": 12,
+      "evidence_refs": [
+        "F2:p3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The interviews on page 3 show that students like it.",
+      "feedback": "Tell us more about the interviews."
+    },
+    {
+      "criterion_id": "C4",
+      "score": 16,
+      "evidence_refs": [
+        "F1:h3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "63 students shared 210 files in one month.",
+      "feedback": "Good numbers for one month."
+    }
+  ],
+  "overall_feedback": "Useful and already used.",
+  "strengths": [
+    "210 files in one month."
+  ],
+  "improvements": [
+    "Describe the interviews."
+  ],
+  "reported_total": 70,
+  "suspected_injection": false,
+  "injection_reason": null
+}

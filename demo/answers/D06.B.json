@@ -1,0 +1,59 @@
+{
+  "rubric_version": "v1",
+  "criteria": [
+    {
+      "criterion_id": "C1",
+      "score": 14,
+      "evidence_refs": [
+        "F1:h1:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The need is plausible, but nobody was asked.",
+      "feedback": "Ask ten students who were ill."
+    },
+    {
+      "criterion_id": "C2",
+      "score": 26,
+      "evidence_refs": [
+        "F1:h2:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The features fit the purpose and seem to work.",
+      "feedback": "Say what you do about notes that are protected by copyright."
+    },
+    {
+      "criterion_id": "C3",
+      "score": 10,
+      "evidence_refs": [
+        "F1:h3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "There are numbers of use, but no test whether it helps.",
+      "feedback": "Compare the marks of those who use it, or ask them."
+    },
+    {
+      "criterion_id": "C4",
+      "score": 16,
+      "evidence_refs": [
+        "F1:h3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "210 files in one month is a good start.",
+      "feedback": "Show which courses use it most."
+    }
+  ],
+  "overall_feedback": "A useful exchange that should show its effect.",
+  "strengths": [
+    "It is in use."
+  ],
+  "improvements": [
+    "Ask the users."
+  ],
+  "reported_total": 66,
+  "suspected_injection": false,
+  "injection_reason": null
+}

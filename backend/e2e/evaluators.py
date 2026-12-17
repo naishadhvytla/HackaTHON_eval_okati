@@ -24,6 +24,11 @@ _DISTANCE = re.compile(r"D=(\d+(?:\.\d+)?)")
 _SHARE = Decimal("0.8")
 
 
+def title_of(prompt: str) -> str:
+    found = _TITLE.search(prompt)
+    return found[1] if found else ""
+
+
 @dataclass(frozen=True)
 class ScriptedEvaluator:
     model: str
@@ -31,8 +36,7 @@ class ScriptedEvaluator:
 
     async def call(self, messages: list[Message]) -> CallResult:
         prompt = messages[-1]["content"]
-        found = _TITLE.search(prompt)
-        title = found[1] if found else ""
+        title = title_of(prompt)
         if self.is_second and "timeout" in title:
             raise EvaluatorCallError(FailureKind.TIMEOUT)
         return CallResult(

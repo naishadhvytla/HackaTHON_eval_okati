@@ -20,7 +20,7 @@ import asyncio
 import json
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -29,12 +29,10 @@ from typing import Final
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.config import ConfigurationError, ModelPrice, load_settings
+from app.config import ModelPrice
 from app.db.benchmarks import record_run
-from app.db.engine import build_engine, describe_error
+from app.db.engine import describe_error
 from app.db.jobs import database_time
-from app.evaluation.adapters import EvaluatorAdapter
-from app.evaluation.gateway import build_live_evaluators, policy_from
 from app.evaluation.orchestrator import EvaluationPolicy
 from app.evaluation.prompts import PROMPT_VERSION
 from app.intake.gather import NotReadyError
@@ -42,32 +40,14 @@ from app.intake.github import github_client
 from app.reports.benchmark import Measured
 from app.reports.gold import GoldSet, GoldSetError, load_gold_set
 from app.reports.report import write_report
-from app.reports.run import Outcome, Prepared, measure_run, prepare, run_all, worst_case
+from app.reports.run import Outcome, measure_run, prepare, run_all
+from scripts.live import Setup, StoppedError, check_cost, live_setup
 
 DEFAULT_MAX_COST: Final = Decimal(10)
 _MAX_PACKAGE_CHARS: Final = 120_000
 
 
-class _StoppedError(Exception):
-    """Nothing was sent. The message says why."""
-
-
-@dataclass(frozen=True, slots=True)
-class _Setup:
-    evaluators: tuple[EvaluatorAdapter, EvaluatorAdapter]
-    policy: EvaluationPolicy
-    prices: dict[str, ModelPrice]
-    concurrent: int
-    max_chars: int
-    is_live: bool
-    database: AsyncEngine | None = None
-
-    @property
-    def models(self) -> tuple[str, str]:
-        return self.evaluators[0].model, self.evaluators[1].model
-
-
-def _scripted() -> _Setup:
+def _scripted() -> Setup:
     from e2e.evaluators import ScriptedEvaluator  # noqa: PLC0415 - never loaded for a real run
 
     evaluators = (
@@ -75,7 +55,7 @@ def _scripted() -> _Setup:
         ScriptedEvaluator("scripted-b", is_second=True),
     )
     free = ModelPrice(input=Decimal(0), output=Decimal(0))
-    return _Setup(
+    return Setup(
         evaluators=evaluators,
         policy=EvaluationPolicy(),
         prices={evaluator.model: free for evaluator in evaluators},
@@ -85,56 +65,17 @@ def _scripted() -> _Setup:
     )
 
 
-def _live(*, store: bool) -> _Setup:
-    try:
-        settings = load_settings()
-    except ConfigurationError as exc:
-        msg = f"Configuration error: {exc}. Check .env against .env.example."
-        raise _StoppedError(msg) from None
-    if settings.evaluator_mode != "live":
-        msg = "Set EVALUATOR_MODE=live, LLM_BASE_URL and LLM_API_KEY in .env, or use --scripted."
-        raise _StoppedError(msg)
-    if store and settings.database_url is None:
-        msg = "Set DATABASE_URL in .env, or leave out --store."
-        raise _StoppedError(msg)
-    return _Setup(
-        database=build_engine(settings) if store else None,
-        evaluators=build_live_evaluators(settings),
-        policy=policy_from(settings),
-        prices=settings.model_prices_json,
-        concurrent=settings.max_concurrent_evaluations,
-        max_chars=settings.max_package_chars,
-        is_live=True,
-    )
-
-
-def _check_cost(prepared: Sequence[Prepared], setup: _Setup, limit: Decimal) -> None:
-    cost = worst_case(
-        prepared,
-        prices=setup.prices,
-        models=setup.models,
-        max_attempts=setup.policy.retry.max_attempts,
-    )
-    if cost is None:
-        msg = "The cost is unknown. Add the prices of both models to MODEL_PRICES_JSON."
-        raise _StoppedError(msg)
-    print(f"{len(prepared)} submissions. This can cost up to {cost:.2f} US dollars.", flush=True)
-    if cost > limit:
-        msg = f"That is above the limit of {limit} (--max-cost)."
-        raise _StoppedError(msg)
-
-
 def _keep(folder: Path, name: str, content: object) -> None:
     text = json.dumps(content, indent=2, ensure_ascii=False)
     (folder / name).write_text(text, encoding="utf-8", newline="\n")
 
 
 async def _evaluate(
-    gold: GoldSet, folder: Path, setup: _Setup, max_cost: Decimal, started: datetime
+    gold: GoldSet, folder: Path, setup: Setup, max_cost: Decimal, started: datetime
 ) -> tuple[Path, tuple[Outcome, ...]]:
     async with github_client(None) as github:
         prepared = await prepare(gold, folder, github=github, max_chars=setup.max_chars)
-    _check_cost(prepared, setup, max_cost)
+    check_cost(prepared, setup, max_cost)
     results = folder / "runs" / started.strftime("%Y%m%dT%H%M%SZ")
     results.mkdir(parents=True)
 
@@ -158,7 +99,7 @@ def _finish(  # noqa: PLR0913 - what identifies the run
     outcomes: tuple[Outcome, ...],
     *,
     gold: GoldSet,
-    setup: _Setup,
+    setup: Setup,
     title: str,
     started: datetime,
 ) -> Measured:
@@ -215,7 +156,7 @@ async def _check_database(engine: AsyncEngine) -> None:
             await database_time(connection)
     except (OSError, SQLAlchemyError) as exc:
         msg = f"The database cannot be reached: {describe_error(exc)}"
-        raise _StoppedError(msg) from None
+        raise StoppedError(msg) from None
     finally:
         await engine.dispose()
 
@@ -223,8 +164,8 @@ async def _check_database(engine: AsyncEngine) -> None:
 def _run(args: argparse.Namespace) -> int:
     if args.store and (args.scripted or args.limit is not None):
         msg = "Only a complete run with the real models can be stored."
-        raise _StoppedError(msg)
-    setup = _scripted() if args.scripted else _live(store=args.store)
+        raise StoppedError(msg)
+    setup = _scripted() if args.scripted else live_setup(store=args.store)
     gold = load_gold_set(args.folder)
     title = args.folder.name
     if args.limit is not None:
@@ -273,7 +214,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return _run(args)
-    except (_StoppedError, GoldSetError) as exc:
+    except (StoppedError, GoldSetError) as exc:
         print(f"{exc}\nNothing was sent.")
         return 2
     except NotReadyError as exc:

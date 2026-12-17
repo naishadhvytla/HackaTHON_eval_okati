@@ -4,7 +4,8 @@
     cd backend; uv run python -m e2e.stack
     cd frontend; npm run demo
 
-Then open http://localhost:3000 and sign in with one of the accounts it prints. Everything starts
+Then open http://localhost:3000 and sign in with one of the accounts it prints. With ``DEMO_FILL=1``
+the nine projects of ``demo/`` are already handed in and evaluated. Everything starts
 empty each time: the database ``dual_lens_demo`` is deleted and made again. Nothing here may ever be
 used for real projects: the evaluators follow a script (see ``e2e.evaluators``).
 """
@@ -41,6 +42,8 @@ from app.reports.benchmark import measure
 from app.startup import configure_logging
 from e2e.auth import AuthServer, create_auth_app
 from e2e.evaluators import ScriptedEvaluator
+from e2e.fill import fill
+from e2e.recorded import RecordedEvaluator, recorded_evaluators
 from worker.runner import WorkerConfig, run_worker
 
 BACKEND: Final = Path(__file__).resolve().parents[1]
@@ -49,6 +52,7 @@ LOGIN: Final = "dual_lens_demo_login"
 API_PORT: Final = int(os.environ.get("DEMO_API_PORT", "8000"))
 AUTH_PORT: Final = int(os.environ.get("DEMO_AUTH_PORT", "54321"))
 PAGE: Final = os.environ.get("DEMO_PAGE", "http://localhost:3000")
+FILL: Final = os.environ.get("DEMO_FILL") == "1"
 MODELS: Final = ("scripted-a", "scripted-b")
 # For this program only. They exist nowhere else, and only while it runs.
 PASSWORD: Final = "demo-password"  # noqa: S105
@@ -143,6 +147,28 @@ async def _fill(server: AuthServer) -> AsyncEngine:
     return create_async_engine(_url(DATABASE).set(username=LOGIN, password=password))
 
 
+def _evaluators() -> tuple[RecordedEvaluator, RecordedEvaluator]:
+    """The projects of the demo pack get their recorded answers, all others follow the script."""
+    first, second = recorded_evaluators()
+    return (
+        RecordedEvaluator(MODELS[0], first.answers, ScriptedEvaluator(MODELS[0], is_second=False)),
+        RecordedEvaluator(MODELS[1], second.answers, ScriptedEvaluator(MODELS[1], is_second=True)),
+    )
+
+
+async def _fill_with_demo(server: AuthServer, api: uvicorn.Server) -> None:
+    while not api.started:  # noqa: ASYNC110 - uvicorn has no event for it
+        await asyncio.sleep(0.1)
+
+    def token(email: str) -> str:
+        user = server.users.get(email) or server.add(email, PASSWORD)
+        return str(server.session(user)["access_token"])
+
+    async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{API_PORT}", timeout=60) as http:
+        await fill(http, token)
+    print("The demo pack is in. Jo Judge has projects to judge.", flush=True)
+
+
 async def _serve(folder: Path) -> None:
     server = AuthServer(f"http://127.0.0.1:{AUTH_PORT}")
     engine = await _fill(server)
@@ -162,10 +188,7 @@ async def _serve(folder: Path) -> None:
         models=MODELS,
     )
     worker = WorkerConfig(
-        evaluators=(
-            ScriptedEvaluator(MODELS[0], is_second=False),
-            ScriptedEvaluator(MODELS[1], is_second=True),
-        ),
+        evaluators=_evaluators(),
         providers=("scripted", "scripted"),
         storage=storage,
         github=github_client(None),
@@ -194,6 +217,8 @@ async def _serve(folder: Path) -> None:
     async with asyncio.TaskGroup() as group:
         group.create_task(run_worker(engine, worker, stop))
         group.create_task(serve())
+        if FILL:
+            group.create_task(_fill_with_demo(server, servers[0]))
     await engine.dispose()
 
 

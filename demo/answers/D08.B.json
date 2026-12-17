@@ -1,0 +1,59 @@
+{
+  "rubric_version": "v1",
+  "criteria": [
+    {
+      "criterion_id": "C1",
+      "score": 19,
+      "evidence_refs": [
+        "F1:s1:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The need is easy to see, but not measured.",
+      "feedback": "Ask how often phones are empty."
+    },
+    {
+      "criterion_id": "C2",
+      "score": 27,
+      "evidence_refs": [
+        "F1:s2:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "Panel, battery and sockets fit together.",
+      "feedback": "Give the capacity of the battery."
+    },
+    {
+      "criterion_id": "C3",
+      "score": 15,
+      "evidence_refs": [
+        "F1:s3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The team has counted the phones and says what it does not know.",
+      "feedback": "Keep counting through the year."
+    },
+    {
+      "criterion_id": "C4",
+      "score": 14,
+      "evidence_refs": [
+        "F1:s3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "35 phones a day is good for one bench, but small for the campus.",
+      "feedback": "Compare with the cost of more sockets."
+    }
+  ],
+  "overall_feedback": "An honest project that people can already use.",
+  "strengths": [
+    "It names what it does not know."
+  ],
+  "improvements": [
+    "Show the cost."
+  ],
+  "reported_total": 75,
+  "suspected_injection": false,
+  "injection_reason": null
+}

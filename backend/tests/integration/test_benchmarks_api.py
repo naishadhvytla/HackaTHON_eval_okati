@@ -17,7 +17,7 @@ from app.db.benchmarks import record_run
 from app.evaluation.prompts import PROMPT_VERSION
 from app.reports.benchmark import measure
 from e2e.evaluators import ScriptedEvaluator
-from scripts import gold_benchmark
+from scripts import gold_benchmark, live
 from tests.support.api import application, client
 from tests.support.benchmarks import add_run, approve
 from tests.support.judging import REASON
@@ -29,6 +29,9 @@ from tests.unit.reports.test_run import adversarial, github
 from tests.unit.test_gold_benchmark import settings
 
 ON = "/admin/settings/auto_finalization_enabled"
+
+
+pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
@@ -168,10 +171,8 @@ def _live(app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> None:
         ScriptedEvaluator("model-a", is_second=False),
         ScriptedEvaluator("model-b", is_second=True),
     )
-    monkeypatch.setattr(
-        gold_benchmark, "load_settings", lambda: settings(database_url=SecretStr(address))
-    )
-    monkeypatch.setattr(gold_benchmark, "build_live_evaluators", lambda _: evaluators)
+    monkeypatch.setattr(live, "load_settings", lambda: settings(database_url=SecretStr(address)))
+    monkeypatch.setattr(live, "build_live_evaluators", lambda _: evaluators)
     monkeypatch.setattr(gold_benchmark, "github_client", lambda _: github())
 
 

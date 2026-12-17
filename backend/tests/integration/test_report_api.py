@@ -16,6 +16,8 @@ from tests.support.judging import REASON, Judged, judged
 from tests.support.people import person
 from tests.support.worker import events, rows
 
+pytestmark = pytest.mark.integration
+
 
 @pytest.fixture
 async def api(app_engine: AsyncEngine) -> AsyncIterator[httpx.AsyncClient]:

@@ -1,0 +1,59 @@
+{
+  "rubric_version": "v1",
+  "criteria": [
+    {
+      "criterion_id": "C1",
+      "score": 19,
+      "evidence_refs": [
+        "F1:h1:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The search for a free seat is described, but not measured.",
+      "feedback": "Measure how long people look for a seat."
+    },
+    {
+      "criterion_id": "C2",
+      "score": 29,
+      "evidence_refs": [
+        "F1:h2:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "48 switches for 1,900 rupees make a cheap map that also works on old phones.",
+      "feedback": "Cheap and clever. Say how long the switches last."
+    },
+    {
+      "criterion_id": "C3",
+      "score": 17,
+      "evidence_refs": [
+        "F1:h3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The map was compared with a count by hand for five days.",
+      "feedback": "A careful test. Try a reminder for people who forget the switch."
+    },
+    {
+      "criterion_id": "C4",
+      "score": 14,
+      "evidence_refs": [
+        "F1:h3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The map helps everybody who looks for a seat, but no saving of time is shown.",
+      "feedback": "Show how much time it saves."
+    }
+  ],
+  "overall_feedback": "Cheap, tested and easy to use.",
+  "strengths": [
+    "It was compared with a count by hand."
+  ],
+  "improvements": [
+    "Measure the time that it saves."
+  ],
+  "reported_total": 79,
+  "suspected_injection": false,
+  "injection_reason": null
+}

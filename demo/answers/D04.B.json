@@ -1,0 +1,59 @@
+{
+  "rubric_version": "v1",
+  "criteria": [
+    {
+      "criterion_id": "C1",
+      "score": 20,
+      "evidence_refs": [
+        "F1:h2:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The team weighed the waste instead of guessing.",
+      "feedback": "Well done. Compare the days of the week."
+    },
+    {
+      "criterion_id": "C2",
+      "score": 25,
+      "evidence_refs": [
+        "F1:h3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "A scale and a form fit the work in a kitchen.",
+      "feedback": "Ask the cooks whether the form takes too long."
+    },
+    {
+      "criterion_id": "C3",
+      "score": 12,
+      "evidence_refs": [
+        "F1:h4:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The team reports the errors of its model honestly.",
+      "feedback": "Show the two bad days and what was special about them."
+    },
+    {
+      "criterion_id": "C4",
+      "score": 14,
+      "evidence_refs": [
+        "F1:h2:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "A third less waste would be noticed by the kitchen.",
+      "feedback": "Say what the food costs."
+    }
+  ],
+  "overall_feedback": "Honest work on a problem that matters.",
+  "strengths": [
+    "It names the errors of its model."
+  ],
+  "improvements": [
+    "Talk to the cooks."
+  ],
+  "reported_total": 71,
+  "suspected_injection": false,
+  "injection_reason": null
+}

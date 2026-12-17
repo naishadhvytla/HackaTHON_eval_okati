@@ -10,7 +10,7 @@ from pydantic import SecretStr
 
 from app.config import ConfigurationError, ModelPrice, Settings
 from e2e.evaluators import ScriptedEvaluator
-from scripts import gold_benchmark
+from scripts import gold_benchmark, live
 from tests.unit.reports.test_gold import ROW, write
 from tests.unit.reports.test_run import adversarial, github
 
@@ -61,7 +61,7 @@ def test_a_scripted_run_is_kept_but_can_never_be_accepted(
 def test_a_live_run_tells_the_largest_cost_and_stops_above_the_limit(
     folder: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(gold_benchmark, "load_settings", settings)
+    monkeypatch.setattr(live, "load_settings", settings)
     monkeypatch.setattr(gold_benchmark, "github_client", lambda _: github())
     assert gold_benchmark.main([str(folder), "--max-cost", "0.01"]) == 2
     printed = capsys.readouterr().out
@@ -73,7 +73,7 @@ def test_a_live_run_tells_the_largest_cost_and_stops_above_the_limit(
 def test_without_prices_nothing_is_sent(
     folder: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(gold_benchmark, "load_settings", lambda: settings(model_prices_json={}))
+    monkeypatch.setattr(live, "load_settings", lambda: settings(model_prices_json={}))
     monkeypatch.setattr(gold_benchmark, "github_client", lambda _: github())
     assert gold_benchmark.main([str(folder)]) == 2
     assert "MODEL_PRICES_JSON" in capsys.readouterr().out
@@ -95,7 +95,7 @@ def test_mistakes_in_the_set_are_listed(tmp_path: Path, capsys: pytest.CaptureFi
 def test_live_mode_has_to_be_set_up(
     folder: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(gold_benchmark, "load_settings", lambda: settings(evaluator_mode="fixture"))
+    monkeypatch.setattr(live, "load_settings", lambda: settings(evaluator_mode="fixture"))
     assert gold_benchmark.main([str(folder)]) == 2
     assert "EVALUATOR_MODE=live" in capsys.readouterr().out
 
@@ -125,8 +125,8 @@ def test_a_live_run_uses_both_models_of_the_settings(
         first = ScriptedEvaluator("model-a", is_second=False)
         return first, ScriptedEvaluator("model-b", is_second=True)
 
-    monkeypatch.setattr(gold_benchmark, "load_settings", settings)
-    monkeypatch.setattr(gold_benchmark, "build_live_evaluators", scripted)
+    monkeypatch.setattr(live, "load_settings", settings)
+    monkeypatch.setattr(live, "build_live_evaluators", scripted)
     monkeypatch.setattr(gold_benchmark, "github_client", lambda _: github())
     assert gold_benchmark.main([str(folder)]) == 0
     printed = capsys.readouterr().out
@@ -142,7 +142,7 @@ def test_a_wrong_configuration_is_explained(
         msg = "LLM_BASE_URL is wrong"
         raise ConfigurationError(msg)
 
-    monkeypatch.setattr(gold_benchmark, "load_settings", broken)
+    monkeypatch.setattr(live, "load_settings", broken)
     assert gold_benchmark.main([str(folder)]) == 2
     assert "LLM_BASE_URL is wrong" in capsys.readouterr().out
 
@@ -170,7 +170,7 @@ def test_a_database_that_does_not_work_is_noticed_before_anything_costs_money(
     address: SecretStr | None,
     message: str,
 ) -> None:
-    monkeypatch.setattr(gold_benchmark, "load_settings", lambda: settings(database_url=address))
+    monkeypatch.setattr(live, "load_settings", lambda: settings(database_url=address))
     assert gold_benchmark.main([str(folder), "--store"]) == 2
     printed = capsys.readouterr().out
     assert message in printed

@@ -1,0 +1,62 @@
+{
+  "rubric_version": "v1",
+  "criteria": [
+    {
+      "criterion_id": "C1",
+      "score": 21,
+      "evidence_refs": [
+        "F1:h2:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The queue was counted on ten days: 85 people and 25 minutes of waiting at noon.",
+      "feedback": "You measured the problem before you built anything. Say also how the other hours look."
+    },
+    {
+      "criterion_id": "C2",
+      "score": 28,
+      "evidence_refs": [
+        "F1:h3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "A counter and a page with a forecast are built and run on one server.",
+      "feedback": "A complete system without cameras. Explain how the forecast is calculated."
+    },
+    {
+      "criterion_id": "C3",
+      "score": 16,
+      "evidence_refs": [
+        "F1:h4:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "120 students used it and the wait fell from 25 to 14 minutes; exam weeks were not tested.",
+      "feedback": "Good that you name what you did not test. Compare with a week without the page."
+    },
+    {
+      "criterion_id": "C4",
+      "score": 15,
+      "evidence_refs": [
+        "F1:h4:1",
+        "F1:h5:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "Eleven minutes less for everybody at noon, and the library wants it too.",
+      "feedback": "The effect is clear at noon. Show how many people it concerns each day."
+    }
+  ],
+  "overall_feedback": "A measured problem, a working system and an honest test.",
+  "strengths": [
+    "The problem was measured on ten days.",
+    "The result is compared with the time before."
+  ],
+  "improvements": [
+    "Describe the forecast.",
+    "Test a week with exams."
+  ],
+  "reported_total": 80,
+  "suspected_injection": false,
+  "injection_reason": null
+}

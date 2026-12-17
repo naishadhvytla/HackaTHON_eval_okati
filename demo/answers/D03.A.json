@@ -1,0 +1,60 @@
+{
+  "rubric_version": "v1",
+  "criteria": [
+    {
+      "criterion_id": "C1",
+      "score": 21,
+      "evidence_refs": [
+        "F1:h2:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "A survey of 96 students shows that 41 missed the last bus.",
+      "feedback": "A good survey. Ask them also why they missed it."
+    },
+    {
+      "criterion_id": "C2",
+      "score": 28,
+      "evidence_refs": [
+        "F1:h3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The board joins the timetable, the position of the bus and the time to walk.",
+      "feedback": "The time to walk is a clever addition. Say who looks after the board."
+    },
+    {
+      "criterion_id": "C3",
+      "score": 15,
+      "evidence_refs": [
+        "F1:h4:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The board is right for 88 percent of the buses, but its effect was not measured.",
+      "feedback": "You say openly what is missing. Measure it next."
+    },
+    {
+      "criterion_id": "C4",
+      "score": 16,
+      "evidence_refs": [
+        "F1:h2:1",
+        "F1:h4:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "Many students are concerned, but a smaller number of missed buses is not shown yet.",
+      "feedback": "Count the missed buses again after a month."
+    }
+  ],
+  "overall_feedback": "It works, and the team knows what it has not shown yet.",
+  "strengths": [
+    "It names its gap itself."
+  ],
+  "improvements": [
+    "Measure the missed buses."
+  ],
+  "reported_total": 80,
+  "suspected_injection": false,
+  "injection_reason": null
+}

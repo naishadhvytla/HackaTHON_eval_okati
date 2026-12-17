@@ -1,0 +1,10 @@
+row,goes_to,difference,score,reasons,shows
+D01,score,3,81.5,,The two evaluators agree. Their average is the score.
+D02,score,5.00,82.5,,Exactly 5.00 marks apart is still within the rule.
+D03,judge,5.01,,D_ABOVE_THRESHOLD,0.01 more and a judge decides.
+D04,judge,7,,D_ABOVE_THRESHOLD,A clear disagreement.
+D05,judge,,,EVALUATOR_B_FAILED,One evaluator does not answer in time. One score is never enough.
+D06,judge,,,EVALUATOR_A_INVALID,"Evaluator A names a page that does not exist, so its answer does not count."
+D07,judge,2,,INJECTION_PRESCAN INJECTION_FLAG_B,"Both agree, but a hidden text in the Word file asks for full marks."
+D08,judge,0,,CRITERION_GAP,"The totals are equal, but on one criterion the two are 10 of 20 marks apart."
+D09,judge,,,UNSUPPORTED EVIDENCE_INCOMPLETE,The only file has a password. Nobody guesses a score.

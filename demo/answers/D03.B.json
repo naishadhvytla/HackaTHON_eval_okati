@@ -1,0 +1,59 @@
+{
+  "rubric_version": "v1",
+  "criteria": [
+    {
+      "criterion_id": "C1",
+      "score": 23,
+      "evidence_refs": [
+        "F1:h2:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The problem is real, frequent and was asked about on this campus.",
+      "feedback": "Strong numbers. Say how you chose the 96 students."
+    },
+    {
+      "criterion_id": "C2",
+      "score": 29.51,
+      "evidence_refs": [
+        "F1:h3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The board uses data that exists already and needs no new app.",
+      "feedback": "Very practical. Add the board to the hostel as well."
+    },
+    {
+      "criterion_id": "C3",
+      "score": 16,
+      "evidence_refs": [
+        "F1:h4:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "Two weeks of comparison with the real buses.",
+      "feedback": "Solid. Give the number of buses too."
+    },
+    {
+      "criterion_id": "C4",
+      "score": 16.5,
+      "evidence_refs": [
+        "F1:h2:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "Four of ten students could profit from it.",
+      "feedback": "Show one evening as an example."
+    }
+  ],
+  "overall_feedback": "A practical board for a real problem.",
+  "strengths": [
+    "It uses what is already there."
+  ],
+  "improvements": [
+    "Put one in the hostel."
+  ],
+  "reported_total": 85.01,
+  "suspected_injection": false,
+  "injection_reason": null
+}

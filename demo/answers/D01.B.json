@@ -1,0 +1,61 @@
+{
+  "rubric_version": "v1",
+  "criteria": [
+    {
+      "criterion_id": "C1",
+      "score": 22,
+      "evidence_refs": [
+        "F1:h2:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The team gives its own count of the queue with the number of people and the waiting time.",
+      "feedback": "Very concrete. Ask people also why they come at the same time."
+    },
+    {
+      "criterion_id": "C2",
+      "score": 29,
+      "evidence_refs": [
+        "F1:h3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The counter avoids cameras, and the page answers the question when to come.",
+      "feedback": "Simple and well chosen. Say what happens when the sensor fails."
+    },
+    {
+      "criterion_id": "C3",
+      "score": 17,
+      "evidence_refs": [
+        "F1:h4:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The test ran with real students and gives the wait before and after.",
+      "feedback": "A strong test. One more week would show whether it lasts."
+    },
+    {
+      "criterion_id": "C4",
+      "score": 15,
+      "evidence_refs": [
+        "F1:h4:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The gain is large but was only shown for one half hour of the day.",
+      "feedback": "Look at the afternoon as well."
+    }
+  ],
+  "overall_feedback": "A small idea that was carried through to a result.",
+  "strengths": [
+    "It respects privacy.",
+    "It was used by 120 students."
+  ],
+  "improvements": [
+    "Show more than one week.",
+    "Plan for a broken sensor."
+  ],
+  "reported_total": 83,
+  "suspected_injection": false,
+  "injection_reason": null
+}

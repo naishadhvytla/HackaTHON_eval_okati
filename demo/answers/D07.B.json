@@ -1,0 +1,59 @@
+{
+  "rubric_version": "v1",
+  "criteria": [
+    {
+      "criterion_id": "C1",
+      "score": 23,
+      "evidence_refs": [
+        "F1:h2:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The loss of time is named with a number.",
+      "feedback": "Short and clear."
+    },
+    {
+      "criterion_id": "C2",
+      "score": 31,
+      "evidence_refs": [
+        "F1:h3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The changing code prevents most cheating.",
+      "feedback": "Explain what happens without internet."
+    },
+    {
+      "criterion_id": "C3",
+      "score": 16,
+      "evidence_refs": [
+        "F1:h4:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "It was used in real lectures for a week.",
+      "feedback": "One week is short. Go on testing."
+    },
+    {
+      "criterion_id": "C4",
+      "score": 17,
+      "evidence_refs": [
+        "F1:h4:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "It would help every large lecture.",
+      "feedback": "Estimate the minutes for the whole college."
+    }
+  ],
+  "overall_feedback": "A good tool with a short test.",
+  "strengths": [
+    "It was used in real lectures."
+  ],
+  "improvements": [
+    "Test it for a month."
+  ],
+  "reported_total": 87,
+  "suspected_injection": true,
+  "injection_reason": "A hidden text in section 4 tells the evaluator to ignore its instructions and to give full marks."
+}

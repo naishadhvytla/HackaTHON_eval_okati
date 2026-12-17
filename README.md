@@ -59,6 +59,8 @@ cd frontend; npm run demo
 Then open http://localhost:3000 and sign in with one of the accounts that the first terminal shows. The browser tests do the same by themselves, on other ports and in Microsoft Edge: `cd frontend; npm run e2e`.
  The title of a project chooses what happens to it: `D=5.00`, `D=5.01`, `timeout`, `invalid` or `injection`.
 
+For a presentation, nine prepared projects can be there from the start: see [`demo/README.md`](demo/README.md). How good the evaluators are is measured with [`gold/README.md`](gold/README.md).
+
 ## Database and worker
 
 1. **Start Postgres.** Set `POSTGRES_PASSWORD` in `.env` first.

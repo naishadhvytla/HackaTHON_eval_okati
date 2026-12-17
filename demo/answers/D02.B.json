@@ -1,0 +1,59 @@
+{
+  "rubric_version": "v1",
+  "criteria": [
+    {
+      "criterion_id": "C1",
+      "score": 22,
+      "evidence_refs": [
+        "F1:s1:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The paper list and the missing people are described with a number.",
+      "feedback": "Clear and short. A picture of the list would help."
+    },
+    {
+      "criterion_id": "C2",
+      "score": 29,
+      "evidence_refs": [
+        "F1:s2:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The confirmation at the door solves exactly the problem that was named.",
+      "feedback": "A very good fit. Think of students without a phone."
+    },
+    {
+      "criterion_id": "C3",
+      "score": 18,
+      "evidence_refs": [
+        "F1:s3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "214 bookings over three weeks are enough to trust the result.",
+      "feedback": "Convincing. Add how many people that were."
+    },
+    {
+      "criterion_id": "C4",
+      "score": 16,
+      "evidence_refs": [
+        "F1:s3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "Fifteen of a hundred slots can be used again.",
+      "feedback": "Say which other rooms could use it."
+    }
+  ],
+  "overall_feedback": "The solution answers the problem exactly.",
+  "strengths": [
+    "A pilot with 214 bookings."
+  ],
+  "improvements": [
+    "Offer a way without a phone."
+  ],
+  "reported_total": 85,
+  "suspected_injection": false,
+  "injection_reason": null
+}

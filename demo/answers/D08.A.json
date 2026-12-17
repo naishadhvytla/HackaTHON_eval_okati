@@ -1,0 +1,59 @@
+{
+  "rubric_version": "v1",
+  "criteria": [
+    {
+      "criterion_id": "C1",
+      "score": 21,
+      "evidence_refs": [
+        "F1:s1:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "Every student knows empty phones and full sockets.",
+      "feedback": "Count the sockets and the people who wait."
+    },
+    {
+      "criterion_id": "C2",
+      "score": 30,
+      "evidence_refs": [
+        "F1:s2:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "The bench is built and stands in front of the main building.",
+      "feedback": "Great that it exists. Show how you protected the battery."
+    },
+    {
+      "criterion_id": "C3",
+      "score": 5,
+      "evidence_refs": [
+        "F1:s3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "There is no data for cloudy days or the monsoon, which is when it matters most.",
+      "feedback": "Measure on at least five cloudy days."
+    },
+    {
+      "criterion_id": "C4",
+      "score": 19,
+      "evidence_refs": [
+        "F1:s3:1"
+      ],
+      "insufficient_evidence": false,
+      "insufficient_evidence_reason": null,
+      "justification": "35 phones on a sunny day is a real help.",
+      "feedback": "Say how many benches the campus would need."
+    }
+  ],
+  "overall_feedback": "Built and in use, but its evidence covers sunny days only.",
+  "strengths": [
+    "It exists."
+  ],
+  "improvements": [
+    "Measure on cloudy days."
+  ],
+  "reported_total": 75,
+  "suspected_injection": false,
+  "injection_reason": null
+}

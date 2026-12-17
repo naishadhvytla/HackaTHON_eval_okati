@@ -1,0 +1,37 @@
+{
+  "rubric_id": "demo",
+  "version": "v1",
+  "criteria": [
+    {
+      "criterion_id": "C1",
+      "name": "Problem understanding",
+      "description": "Does the team know the problem, and can it show how large it is?",
+      "max_marks": "25",
+      "bands": [
+        { "label": "Strong", "description": "The problem is measured on our campus." },
+        { "label": "Weak", "description": "The problem is only claimed." }
+      ]
+    },
+    {
+      "criterion_id": "C2",
+      "name": "Solution",
+      "description": "Is it built, does it work, and does it fit the problem?",
+      "max_marks": "35",
+      "bands": []
+    },
+    {
+      "criterion_id": "C3",
+      "name": "Evidence",
+      "description": "Was it tested with real people, and does the team name what it does not know?",
+      "max_marks": "20",
+      "bands": []
+    },
+    {
+      "criterion_id": "C4",
+      "name": "Impact",
+      "description": "Who would notice a difference, and how large is it?",
+      "max_marks": "20",
+      "bands": []
+    }
+  ]
+}

@@ -21,7 +21,7 @@ from app.evaluation.adapters import EvaluatorAdapter
 from app.evaluation.budget import actual_cost, estimate_job_cost
 from app.evaluation.orchestrator import EvaluationPolicy, evaluate
 from app.evaluation.prompts import build_messages, new_boundary
-from app.evaluation.results import JobResult, evaluated
+from app.evaluation.results import JobResult, evaluated, unsupported
 from app.evaluation.retry import AttemptOutcome, EvaluatorRun
 from app.evaluation.routing import Route
 from app.intake.gather import gather
@@ -60,13 +60,21 @@ class Prepared:
 
 
 @dataclass(frozen=True, slots=True)
+class Unreadable:
+    """Nothing but the form can be read, so it never gets an AI score (BR-06)."""
+
+    item: GoldItem
+    issues: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Outcome:
     """What came out for one submission."""
 
     item: GoldItem
     result: JobResult = field(repr=False)
     readings: tuple[Reading, Reading]
-    package_hash: str
+    package_hash: str | None
 
     @property
     def went_to_judge(self) -> bool:
@@ -112,33 +120,50 @@ class Outcome:
         }
 
 
+async def prepare_item(
+    item: GoldItem, folder: Path, *, github: httpx.AsyncClient, max_chars: int
+) -> Prepared | Unreadable:
+    """NotReadyError if something is missing only for the moment: a run without it would measure
+    less than it says.
+    """
+    inputs = await gather(
+        item.sources,
+        storage=_Folder(folder / FILES),
+        github=github,
+        max_chars=max_chars,
+        last_try=False,
+    )
+    built = await asyncio.to_thread(build_package, inputs)
+    if built.package is None:
+        return Unreadable(item, built.issues)
+    messages = build_messages(built.package, new_boundary())
+    chars = sum(len(message["content"]) for message in messages)
+    return Prepared(item, built.package, built.issues, chars)
+
+
 async def prepare(
     gold: GoldSet, folder: Path, *, github: httpx.AsyncClient, max_chars: int
 ) -> tuple[Prepared, ...]:
-    """Build every package.
-
-    NotReadyError if something is missing only for the moment: a run without it would measure less
-    than it says. GoldSetError if nothing in a submission can be read: no AI would ever score it.
-    """
-    storage = _Folder(folder / FILES)
+    """Build every package. GoldSetError if one cannot be read: no AI would ever score it."""
     found, problems = [], []
     for item in gold.items:
-        inputs = await gather(
-            item.sources, storage=storage, github=github, max_chars=max_chars, last_try=False
-        )
-        built = await asyncio.to_thread(build_package, inputs)
-        if built.package is None:
+        one = await prepare_item(item, folder, github=github, max_chars=max_chars)
+        if isinstance(one, Unreadable):
             problems.append(
                 f"Row {item.row}: nothing in it can be read except the form, "
                 "so no AI would score it."
             )
-            continue
-        messages = build_messages(built.package, new_boundary())
-        chars = sum(len(message["content"]) for message in messages)
-        found.append(Prepared(item, built.package, built.issues, chars))
+        else:
+            found.append(one)
     if problems:
         raise GoldSetError(problems)
     return tuple(found)
+
+
+def unreadable(one: Unreadable) -> Outcome:
+    """What the worker does with it: no evaluator is asked, and a judge decides."""
+    nothing = Reading(None, {}, answers=0, invalid_answers=0, cost=Decimal(0))
+    return Outcome(one.item, unsupported(one.issues), (nothing, nothing), package_hash=None)
 
 
 def worst_case(
