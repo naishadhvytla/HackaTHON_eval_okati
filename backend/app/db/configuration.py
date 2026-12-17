@@ -26,11 +26,21 @@ from app.domain.refusals import RefusedError, WrongInputError
 from app.domain.roles import Role
 from app.domain.settings import Setting
 from app.evaluation.retry import MAX_ATTEMPTS
+from app.extensions.checks import ExtraChecks
+from app.verification.models import RUBRIC_TOTAL
 from app.verification.scoring import DEFAULT_GAP_LIMIT, check_gap_limit
 
 logger = logging.getLogger("dual_lens.configuration")
 _LOCK_KEY: Final = 0x636F6E666967  # "config"
 _SHARE: Final = re.compile(r"[01](\.[0-9]{1,4})?")
+_MARKS: Final = re.compile(r"[0-9]{1,2}(\.[0-9])?")
+OFF: Final = "off"
+_SWITCHES: Final = {
+    Setting.AUTO_FINALIZATION,
+    Setting.QUOTE_CHECK,
+    Setting.WEAK_EVIDENCE_CHECK,
+    Setting.ADVISOR,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,18 +49,42 @@ class Configuration:
     criterion_gap_limit: Decimal = DEFAULT_GAP_LIMIT
     spot_check_share: Decimal = Decimal("0.10")
     llm_max_attempts: int = MAX_ATTEMPTS
+    quote_check_enabled: bool = False
+    weak_evidence_check_enabled: bool = False
+    cut_off_marks: Decimal | None = None
+    advisor_enabled: bool = False
 
     def text(self, setting: Setting) -> str:
-        return str(getattr(self, setting.value)).lower()
+        value = getattr(self, setting.value)
+        return OFF if value is None else str(value).lower()
+
+    @property
+    def extra_checks(self) -> ExtraChecks:
+        return ExtraChecks(
+            quotes=self.quote_check_enabled,
+            weak_evidence=self.weak_evidence_check_enabled,
+            cut_off=self.cut_off_marks,
+        )
 
 
-def parse(setting: Setting, value: str) -> bool | int | Decimal:
+def _parse_cut_off(value: str) -> Decimal | None:
+    if value == OFF:
+        return None
+    if _MARKS.fullmatch(value) is None or not 0 < Decimal(value) < RUBRIC_TOTAL:
+        msg = "Enter marks between 0 and 100, such as 40 or 59.5, or off."
+        raise ValueError(msg)
+    return Decimal(value)
+
+
+def parse(setting: Setting, value: str) -> bool | int | Decimal | None:
     """ValueError, with a message for the person, if the setting cannot have this value."""
-    if setting is Setting.AUTO_FINALIZATION:
+    if setting in _SWITCHES:
         if value not in {"true", "false"}:
             msg = "Enter true or false."
             raise ValueError(msg)
         return value == "true"
+    if setting is Setting.CUT_OFF:
+        return _parse_cut_off(value)
     if setting is Setting.MAX_ATTEMPTS:
         if value not in {str(number) for number in range(1, MAX_ATTEMPTS + 1)}:
             msg = f"Enter a number from 1 to {MAX_ATTEMPTS}."

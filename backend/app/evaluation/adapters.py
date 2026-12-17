@@ -18,7 +18,13 @@ import openai
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletion
 
-from app.evaluation.prompts import Message, OutputMode, request_body
+from app.evaluation.prompts import (
+    EVALUATOR_SCHEMA,
+    Message,
+    OutputMode,
+    OutputSchema,
+    request_body,
+)
 from app.verification.outcomes import FailureKind
 
 type ConfiguredMode = Literal["auto", "json_schema", "json_object"]
@@ -95,9 +101,16 @@ class OpenAICompatibleEvaluator:
     """One evaluator behind the OpenAI-compatible gateway, with its own client."""
 
     def __init__(
-        self, *, model: str, client: AsyncOpenAI, mode: ConfiguredMode, timeout_seconds: float
+        self,
+        *,
+        model: str,
+        client: AsyncOpenAI,
+        mode: ConfiguredMode,
+        timeout_seconds: float,
+        schema: OutputSchema = EVALUATOR_SCHEMA,
     ) -> None:
         self._model = model
+        self._schema = schema
         self._client = client
         self._modes: tuple[OutputMode, ...] = (
             ("json_schema", "json_object") if mode == "auto" else (mode,)
@@ -137,7 +150,7 @@ class OpenAICompatibleEvaluator:
         self, messages: list[Message], mode: OutputMode, *, fallback_detail: str
     ) -> CallResult:
         completion = await self._client.chat.completions.create(
-            **request_body(self._model, messages, mode), timeout=self._timeout
+            **request_body(self._model, messages, mode, self._schema), timeout=self._timeout
         )
         return _result(completion, mode, fallback_detail)
 

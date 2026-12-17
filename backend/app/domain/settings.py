@@ -10,3 +10,8 @@ class Setting(StrEnum):
     GAP_LIMIT = "criterion_gap_limit"
     SPOT_CHECK_SHARE = "spot_check_share"
     MAX_ATTEMPTS = "llm_max_attempts"
+    # Extensions beyond the SRS core (DEC-125 to DEC-127)
+    QUOTE_CHECK = "quote_check_enabled"
+    WEAK_EVIDENCE_CHECK = "weak_evidence_check_enabled"
+    CUT_OFF = "cut_off_marks"
+    ADVISOR = "advisor_enabled"

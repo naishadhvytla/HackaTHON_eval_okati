@@ -1188,7 +1188,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
-            "key IN ('auto_finalization_enabled', 'criterion_gap_limit', 'spot_check_share', 'llm_max_attempts')",
+            "key IN ('auto_finalization_enabled', 'criterion_gap_limit', 'spot_check_share', 'llm_max_attempts', 'quote_check_enabled', 'weak_evidence_check_enabled', 'cut_off_marks', 'advisor_enabled')",
             name=op.f("ck_config_changes_key_valid"),
         ),
         sa.ForeignKeyConstraint(

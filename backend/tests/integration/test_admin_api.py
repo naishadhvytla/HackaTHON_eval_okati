@@ -1,5 +1,6 @@
 """Settings, the audit log and deleting accounts (FR-18, UC-13, UC-14, DEC-35, DEC-87, TC-26)."""
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -64,6 +65,10 @@ async def test_a_changed_setting_is_recorded_with_its_reason(
         "criterion_gap_limit": "0.40",
         "spot_check_share": "0.10",
         "llm_max_attempts": "3",
+        "quote_check_enabled": "false",
+        "weak_evidence_check_enabled": "false",
+        "cut_off_marks": "off",
+        "advisor_enabled": "false",
     }
     path = "/admin/settings/criterion_gap_limit"
     await admin.call("PUT", path, _change("0.30"), status=204)
@@ -96,6 +101,11 @@ async def test_a_changed_setting_is_recorded_with_its_reason(
         ("llm_max_attempts", "0"),
         ("llm_max_attempts", "2.5"),
         (ON, "yes"),
+        ("quote_check_enabled", "1"),
+        ("cut_off_marks", "0"),
+        ("cut_off_marks", "100"),
+        ("cut_off_marks", "59.55"),
+        ("cut_off_marks", "none"),
     ],
 )
 async def test_impossible_settings_are_refused(
@@ -180,6 +190,53 @@ async def test_the_worker_uses_the_settings_of_the_moment(
     assert {reason.split(":")[0] for reason in reasons} == {"CRITERION_GAP"}
     (stored,) = await rows(engine, "SELECT gap_limit FROM verification_results")
     assert str(stored["gap_limit"]) == "0.05"
+
+
+@pytest.mark.parametrize(
+    ("setting", "reason"),
+    [
+        (("quote_check_enabled", "true"), "QUOTE_NOT_FOUND:C1"),
+        (("weak_evidence_check_enabled", "true"), "WEAK_EVIDENCE:C3"),
+        (("cut_off_marks", "82"), "NEAR_CUT_OFF"),
+    ],
+)
+async def test_an_extra_check_sends_a_project_to_a_judge_that_would_have_a_score(
+    engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    admin: Person,
+    setting: tuple[str, str],
+    reason: str,
+) -> None:
+    """82 and 85 agree, so the core would give the mean of 83.5."""
+    content = json.loads(raw_output(A82))
+    content["criteria"][0]["justification"] = 'The team writes "we asked two thousand people".'
+    content["criteria"][2] |= {
+        "insufficient_evidence": True,
+        "insufficient_evidence_reason": "There is no test.",
+    }
+    answers = json.dumps(content), raw_output(B85)
+    await add_accepted(engine)
+    await admin.call("PUT", f"/admin/settings/{ON}", _change("true"), status=204)
+    await ready(engine)
+    await process_next(app_engine, config(*answers), clock=at(NOW))
+    assert (await outcome(engine))[0] == "AUTO_FINALIZED"
+
+    await admin.call("PUT", f"/admin/settings/{setting[0]}", _change(setting[1]), status=204)
+    await ready(engine)
+    await process_next(app_engine, config(*answers), clock=at(NOW))
+    stored = await rows(
+        engine,
+        "SELECT decision, reasons, final_score FROM verification_results ORDER BY created_at",
+    )
+    assert [row["decision"] for row in stored] == ["AUTO_FINALIZED", "MANUAL_REVIEW"]
+    assert stored[1]["reasons"] == [reason]
+    assert stored[1]["final_score"] is None
+    first, second = await events(engine, "job.evaluated")
+    assert first["details"]["extra_checks"] == []
+    assert len(second["details"]["extra_checks"]) == 1
+    # Both answers are stored as before: an extension changes nothing about them.
+    valid = await rows(engine, "SELECT DISTINCT validation_status FROM evaluations")
+    assert [row["validation_status"] for row in valid] == ["VALID"]
 
 
 async def test_the_worker_tries_as_often_as_the_setting_says(

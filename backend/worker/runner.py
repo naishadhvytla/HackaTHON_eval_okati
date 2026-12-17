@@ -67,8 +67,10 @@ from app.evaluation.results import (
     not_verified,
     recovery_exhausted,
     unsupported,
+    valid_output,
 )
 from app.evaluation.retry import RetryPolicy
+from app.extensions.checks import ExtraChecks, extra_reasons
 from app.intake.gather import STORAGE_SECONDS, NotReadyError, gather, may_be_our_fault
 from app.intake.github import TOTAL_SECONDS
 from app.intake.limits import MAX_FILES
@@ -101,6 +103,7 @@ class WorkerConfig:
     policy: EvaluationPolicy = field(default_factory=EvaluationPolicy)
     prices: Mapping[str, ModelPrice] = field(default_factory=dict)
     auto_finalization_enabled: bool = False
+    extra_checks: ExtraChecks = field(default_factory=ExtraChecks)
     concurrency: int = 4
     poll_seconds: float = 2.0
     error_seconds: float = 15.0
@@ -214,6 +217,7 @@ async def _with_settings(engine: AsyncEngine, config: WorkerConfig) -> WorkerCon
     return replace(
         config,
         auto_finalization_enabled=now.auto_finalization_enabled,
+        extra_checks=now.extra_checks,
         policy=replace(policy, retry=retry, gap_limit=now.criterion_gap_limit),
     )
 
@@ -334,7 +338,14 @@ async def _evaluate(
             evaluation,
             auto_finalization_enabled=config.auto_finalization_enabled,
             issues=issues,
+            extra=extra_reasons(
+                config.extra_checks,
+                approved.package,
+                valid_output(evaluation.run_a),
+                valid_output(evaluation.run_b),
+            ),
         )
+        result = replace(result, extra_checks=config.extra_checks.names)
         cost = actual_cost(
             [
                 (model, attempt.prompt_tokens, attempt.completion_tokens)

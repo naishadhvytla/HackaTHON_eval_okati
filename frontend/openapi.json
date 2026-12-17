@@ -2517,7 +2517,11 @@
      "auto_finalization_enabled",
      "criterion_gap_limit",
      "spot_check_share",
-     "llm_max_attempts"
+     "llm_max_attempts",
+     "quote_check_enabled",
+     "weak_evidence_check_enabled",
+     "cut_off_marks",
+     "advisor_enabled"
     ],
     "title": "Setting",
     "type": "string"

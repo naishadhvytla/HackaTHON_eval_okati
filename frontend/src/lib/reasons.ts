@@ -18,6 +18,10 @@ const REASONS: Record<string, string> = {
   BUDGET_CAP: "The budget for the AI services is used up, so no AI has scored it.",
   EVIDENCE_INCOMPLETE: "The evaluators did not see everything",
   VERIFICATION_MISSING: "The evaluation did not finish, so there is no AI score.",
+  QUOTE_NOT_FOUND: "An evaluator quotes words that are not in the evidence it names",
+  WEAK_EVIDENCE: "An evaluator finds too little evidence for an important criterion",
+  NEAR_CUT_OFF: "The average is close to a limit that matters.",
+  EXTENSION_FAILED: "An extra check did not work",
   AUTO_FINALIZATION_DISABLED: "Scoring without a judge is switched off at the moment.",
 };
 

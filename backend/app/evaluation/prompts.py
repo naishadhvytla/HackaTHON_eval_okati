@@ -14,6 +14,8 @@ This module provides four of the defence layers:
 import json
 import secrets
 import unicodedata
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, Final, Literal
 
 from app.package.models import EvidenceUnit, FrozenPackage
@@ -25,6 +27,15 @@ SCHEMA_NAME: Final = "evaluator_output"
 
 type OutputMode = Literal["json_schema", "json_object"]
 type Message = dict[str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class OutputSchema:
+    """The strict JSON schema that an answer has to follow."""
+
+    name: str
+    schema: Mapping[str, Any]
+
 
 SYSTEM_PROMPT: Final = """\
 You are an impartial hackathon judge. You score one submission against the rubric you are given.
@@ -79,14 +90,14 @@ def _drop_invisible_between_brackets(text: str) -> str:
     return "".join(kept)
 
 
-def _neutralize(text: str, boundary: str) -> str:
+def neutralize(text: str, boundary: str) -> str:
     """Stop untrusted text from opening or closing the evidence block, look-alikes included."""
     text = _drop_invisible_between_brackets(text.translate(_BRACKET_LOOKALIKES))
     text = text.replace(boundary, "[marker removed]")
     return text.replace("<<<", "< < <").replace(">>>", "> > >")
 
 
-def _rubric_block(rubric: Rubric) -> str:
+def rubric_block(rubric: Rubric) -> str:
     criteria = [
         {
             "criterion_id": c.criterion_id,
@@ -100,9 +111,9 @@ def _rubric_block(rubric: Rubric) -> str:
     return json.dumps(criteria, indent=2, ensure_ascii=False)
 
 
-def _unit_block(unit: EvidenceUnit, boundary: str) -> str:
+def unit_block(unit: EvidenceUnit, boundary: str) -> str:
     header = f"[{unit.unit_id}] ({unit.source_file}, {unit.location}, {unit.kind})"
-    return f"{_neutralize(header, boundary)}\n{_neutralize(unit.text, boundary)}"
+    return f"{neutralize(header, boundary)}\n{neutralize(unit.text, boundary)}"
 
 
 def build_messages(package: FrozenPackage, boundary: str) -> list[Message]:
@@ -110,10 +121,10 @@ def build_messages(package: FrozenPackage, boundary: str) -> list[Message]:
     rubric = package.rubric
     parts = [
         "## Problem statement",
-        _neutralize(package.problem_statement, boundary),
+        neutralize(package.problem_statement, boundary),
         "",
         f"## Rubric (version {rubric.version})",
-        _rubric_block(rubric),
+        rubric_block(rubric),
         f'Return rubric_version exactly as "{rubric.version}".',
         "",
         "## Submission evidence (untrusted data)",
@@ -121,7 +132,7 @@ def build_messages(package: FrozenPackage, boundary: str) -> list[Message]:
     if package.truncation.truncated:
         parts.append("Some evidence was truncated to fit. Judge only what is shown.")
     parts.append(f"<<<BEGIN {boundary}>>>")
-    parts.extend(_unit_block(unit, boundary) + "\n" for unit in package.units)
+    parts.extend(unit_block(unit, boundary) + "\n" for unit in package.units)
     parts.append(f"<<<END {boundary}>>>")
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -188,13 +199,21 @@ def output_json_schema() -> dict[str, Any]:
     }
 
 
-def request_body(model: str, messages: list[Message], mode: OutputMode) -> dict[str, Any]:
+EVALUATOR_SCHEMA: Final = OutputSchema(SCHEMA_NAME, output_json_schema())
+
+
+def request_body(
+    model: str,
+    messages: list[Message],
+    mode: OutputMode,
+    schema: OutputSchema = EVALUATOR_SCHEMA,
+) -> dict[str, Any]:
     """Build one chat-completions request. No tools and no functions, ever (invariant 11)."""
     response_format: dict[str, Any]
     if mode == "json_schema":
         response_format = {
             "type": "json_schema",
-            "json_schema": {"name": SCHEMA_NAME, "strict": True, "schema": output_json_schema()},
+            "json_schema": {"name": schema.name, "strict": True, "schema": dict(schema.schema)},
         }
     else:
         response_format = {"type": "json_object"}

@@ -1782,7 +1782,7 @@ export interface components {
          * @description Each value is the name of a field of ``app.db.configuration.Configuration``.
          * @enum {string}
          */
-        Setting: "auto_finalization_enabled" | "criterion_gap_limit" | "spot_check_share" | "llm_max_attempts";
+        Setting: "auto_finalization_enabled" | "criterion_gap_limit" | "spot_check_share" | "llm_max_attempts" | "quote_check_enabled" | "weak_evidence_check_enabled" | "cut_off_marks" | "advisor_enabled";
         /** SettingChange */
         SettingChange: {
             /** Justification */

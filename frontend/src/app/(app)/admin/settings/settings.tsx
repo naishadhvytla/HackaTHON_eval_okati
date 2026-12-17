@@ -33,7 +33,37 @@ const WORDS: Record<Schema["Setting"], { title: string; text: string }> = {
     title: "Tries for each evaluator",
     text: "How often an evaluator is asked if it does not answer. At most 3. A complete answer is never asked for again.",
   },
+  quote_check_enabled: {
+    title: "Check quotations",
+    text: "If an evaluator quotes words that are not in the evidence it names, a judge decides.",
+  },
+  weak_evidence_check_enabled: {
+    title: "Too little evidence",
+    text: "If an evaluator finds too little evidence for a criterion worth 25 marks or more, a judge decides.",
+  },
+  cut_off_marks: {
+    title: "Close to a limit",
+    text: "If the average is within 2 marks of this limit, for example the pass mark, a judge decides. Write off to switch it off.",
+  },
+  advisor_enabled: {
+    title: "A brief for the judge",
+    text: "For projects that go to a judge, a third AI describes where the two evaluators differ. It cannot give marks. Its cost counts towards the budget.",
+  },
 };
+
+const SWITCHES: readonly Schema["Setting"][] = [
+  "auto_finalization_enabled",
+  "quote_check_enabled",
+  "weak_evidence_check_enabled",
+  "advisor_enabled",
+];
+/** They can only add work for judges, never take it away. */
+const EXTRAS: readonly Schema["Setting"][] = [
+  "quote_check_enabled",
+  "weak_evidence_check_enabled",
+  "cut_off_marks",
+  "advisor_enabled",
+];
 
 const QUERY = {
   queryKey: ["settings"],
@@ -53,10 +83,26 @@ export function Settings() {
       {isPending && <Loading />}
       <Problem error={error} title="The settings did not load" />
       <div className="flex max-w-3xl flex-col gap-10">
-        {data?.settings.map((setting) => (
-          <OneSetting key={`${setting.key} ${setting.value}`} setting={setting} />
-        ))}
+        {data?.settings
+          .filter(({ key }) => !EXTRAS.includes(key))
+          .map((setting) => (
+            <OneSetting key={`${setting.key} ${setting.value}`} setting={setting} />
+          ))}
         <Benchmarks />
+        {data !== undefined && (
+          <div>
+            <h2 className="text-xl font-bold">Extra checks</h2>
+            <p className="max-w-prose">
+              They can send more projects to a judge, or tell the judge more. They can never set or
+              change a score.
+            </p>
+          </div>
+        )}
+        {data?.settings
+          .filter(({ key }) => EXTRAS.includes(key))
+          .map((setting) => (
+            <OneSetting key={`${setting.key} ${setting.value}`} setting={setting} />
+          ))}
       </div>
     </>
   );
@@ -69,7 +115,7 @@ function OneSetting({ setting }: { setting: Setting }) {
   const { isWorking, error, run } = useWork();
   const problem = error === null ? null : problemFrom(error);
   const { title, text } = WORDS[setting.key];
-  const isSwitch = setting.key === "auto_finalization_enabled";
+  const isSwitch = SWITCHES.includes(setting.key);
   const hasChanged = value.trim() !== setting.value;
 
   function save(event: FormEvent) {

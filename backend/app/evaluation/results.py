@@ -15,6 +15,7 @@ from app.evaluation.orchestrator import JobEvaluation
 from app.evaluation.retry import EvaluatorRun
 from app.evaluation.routing import Route, RoutingDecision, route
 from app.verification.decide import VerificationResult
+from app.verification.models import EvaluatorOutput
 from app.verification.outcomes import Completed, Failed, FailureKind, Missing
 from app.verification.reasons import Reason, ReasonCode
 
@@ -22,8 +23,16 @@ _NOT_RUN: Final = EvaluatorRun(outcome=Missing(), attempts=())
 _EXHAUSTED: Final = EvaluatorRun(outcome=Failed(FailureKind.RECOVERY_EXHAUSTED), attempts=())
 
 
+def valid_output(run: EvaluatorRun) -> EvaluatorOutput | None:
+    """The answer, if there is one that has passed all seven gates."""
+    outcome = run.outcome
+    if isinstance(outcome, Completed) and outcome.validation.is_valid:
+        return outcome.validation.output
+    return None
+
+
 def _is_valid(run: EvaluatorRun) -> bool:
-    return isinstance(run.outcome, Completed) and run.outcome.validation.is_valid
+    return valid_output(run) is not None
 
 
 # Stored names, written out so that renaming a class cannot change them.
@@ -59,6 +68,8 @@ class JobResult:
     routing: RoutingDecision
     boundary: str | None = None
     note: str = ""
+    extra_checks: tuple[str, ...] = ()
+    """Which extensions have looked at it, also if they found nothing."""
 
     @property
     def path(self) -> tuple[JobState, ...]:
@@ -95,6 +106,7 @@ class JobResult:
             "path": [state.value for state in self.path],
             "route": self.routing.route.value,
             "reasons": list(self.reasons),
+            "extra_checks": list(self.extra_checks),
             "sa": comparison.sa if comparison else None,
             "sb": comparison.sb if comparison else None,
             "d": comparison.d if comparison else None,
@@ -112,8 +124,13 @@ def _incomplete(issues: tuple[str, ...]) -> tuple[Reason, ...]:
 
 
 def evaluated(
-    evaluation: JobEvaluation, *, auto_finalization_enabled: bool, issues: tuple[str, ...]
+    evaluation: JobEvaluation,
+    *,
+    auto_finalization_enabled: bool,
+    issues: tuple[str, ...],
+    extra: tuple[Reason, ...] = (),
 ) -> JobResult:
+    """``extra`` are reasons of the extensions. They can only be added."""
     return JobResult(
         run_a=evaluation.run_a,
         run_b=evaluation.run_b,
@@ -123,7 +140,7 @@ def evaluated(
             submission_supported=True,
             budget_blocked=False,
             auto_finalization_enabled=auto_finalization_enabled,
-            escalations=_incomplete(issues),
+            escalations=(*_incomplete(issues), *extra),
         ),
         boundary=evaluation.boundary,
     )

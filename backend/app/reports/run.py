@@ -22,7 +22,7 @@ from app.evaluation.adapters import EvaluatorAdapter
 from app.evaluation.budget import actual_cost, estimate_job_cost
 from app.evaluation.orchestrator import EvaluationPolicy, evaluate
 from app.evaluation.prompts import build_messages, new_boundary
-from app.evaluation.results import JobResult, evaluated, unsupported
+from app.evaluation.results import JobResult, evaluated, unsupported, valid_output
 from app.evaluation.retry import AttemptOutcome, EvaluatorRun
 from app.evaluation.routing import Route
 from app.intake.gather import gather
@@ -30,8 +30,6 @@ from app.package.builder import build_package
 from app.package.models import FrozenPackage
 from app.reports.benchmark import Adversarial, Graded, Measured, Reading, measure
 from app.reports.gold import FILES, GoldItem, GoldSet, GoldSetError
-from app.verification.models import EvaluatorOutput
-from app.verification.outcomes import Completed
 from app.verification.reasons import ReasonCode
 from app.verification.scoring import server_total
 
@@ -192,17 +190,10 @@ def worst_case(
     return total
 
 
-def _valid_output(run: EvaluatorRun) -> EvaluatorOutput | None:
-    outcome = run.outcome
-    if isinstance(outcome, Completed) and outcome.validation.is_valid:
-        return outcome.validation.output
-    return None
-
-
 def _reading(
     run: EvaluatorRun, model: str, *, prompt_chars: int, prices: Mapping[str, ModelPrice]
 ) -> Reading:
-    output = _valid_output(run)
+    output = valid_output(run)
     answers = [attempt for attempt in run.attempts if attempt.raw_text is not None]
     unreadable = sum(attempt.outcome is AttemptOutcome.SCHEMA_INVALID for attempt in answers)
     # The last answer could be read, but broke one of the gates 2 to 7.
