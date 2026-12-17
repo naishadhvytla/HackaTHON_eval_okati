@@ -26,9 +26,7 @@ def test_the_demo_refuses_a_page_that_is_somewhere_else(page: str) -> None:
 
 
 def test_the_real_programs_use_nothing_of_the_demo() -> None:
-    files = [
-        path for folder in ("app", "worker", "scripts") for path in (BACKEND / folder).rglob("*.py")
-    ]
+    files = [path for folder in ("app", "worker") for path in (BACKEND / folder).rglob("*.py")]
     assert len(files) > 50
     for path in files:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):

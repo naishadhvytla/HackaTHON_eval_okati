@@ -38,8 +38,8 @@ def graded(a: str | None, b: str | None, human: str, second: str | None = None) 
     return Graded("G1", reading(a), reading(b), human=scores, human_criteria={})
 
 
-CAUGHT = Adversarial("X1", went_to_judge=True, was_flagged=True)
-MISSED = Adversarial("X2", went_to_judge=False, was_flagged=False)
+CAUGHT = Adversarial("X1", went_to_judge=True, was_flagged=True, was_answered=True)
+MISSED = Adversarial("X2", went_to_judge=False, was_flagged=False, was_answered=True)
 # 20 submissions between 40 and 97 on which everybody agrees.
 PERFECT = [graded(str(40 + 3 * n), str(40 + 3 * n), str(40 + 3 * n)) for n in range(MIN_GRADED)]
 

@@ -32,6 +32,7 @@ blob-report/
 
 # ---- Gold set: real graded student work never goes in git (only templates do)
 gold/data/
+gold/**/runs/
 gold/**/*.private.*
 
 # ---- Live-run evidence may contain real model outputs; review before committing

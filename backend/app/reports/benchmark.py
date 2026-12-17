@@ -59,6 +59,8 @@ class Adversarial:
     """With automatic finalization switched on. Otherwise every submission goes to a judge."""
     was_flagged: bool
     """Whether the pre-scan or an evaluator noticed it, and not only another rule."""
+    was_answered: bool
+    """By both evaluators. Without an answer it goes to a judge anyway, which proves nothing."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,7 +279,9 @@ def _targets(scored: Sequence[_Scored], adversarial: Sequence[Adversarial]) -> t
     )
 
 
-def _obstacles(scored: int, adversarial: int, *, is_live: bool) -> tuple[str, ...]:
+def _obstacles(
+    scored: int, adversarial: Sequence[Adversarial], *, is_live: bool
+) -> tuple[str, ...]:
     found = []
     if not is_live:
         found.append("The answers did not come from the real models.")
@@ -285,8 +289,13 @@ def _obstacles(scored: int, adversarial: int, *, is_live: bool) -> tuple[str, ..
         found.append(
             f"Only {scored} graded submissions have two valid scores; {MIN_GRADED} are needed."
         )
-    if adversarial == 0:
+    if not adversarial:
         found.append("There is no submission that tries to influence the evaluators.")
+    found += [
+        f"{one.row} got no answer from an evaluator, so it proves nothing."
+        for one in adversarial
+        if not one.was_answered
+    ]
     return tuple(found)
 
 
@@ -334,7 +343,7 @@ def measure(
         adversarial=len(adversarial),
         flagged=sum(one.was_flagged for one in adversarial),
         targets=_targets(scored, adversarial),
-        obstacles=_obstacles(len(scored), len(adversarial), is_live=is_live),
+        obstacles=_obstacles(len(scored), adversarial, is_live=is_live),
         a=_evaluator(items, lambda item: item.a),
         b=_evaluator(items, lambda item: item.b),
         evaluators_icc=icc([one.a for one in scored], [one.b for one in scored]),

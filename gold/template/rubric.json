@@ -1,0 +1,18 @@
+{
+  "rubric_id": "example",
+  "version": "1",
+  "criteria": [
+    {
+      "criterion_id": "C1",
+      "name": "Problem understanding",
+      "description": "Does the team know the problem, and can it show how large it is?",
+      "max_marks": "30",
+      "bands": [
+        { "label": "Strong", "description": "The problem is measured." },
+        { "label": "Weak", "description": "The problem is only claimed." }
+      ]
+    },
+    { "criterion_id": "C2", "name": "Solution", "description": "Does it work, and is it well made?", "max_marks": "45" },
+    { "criterion_id": "C3", "name": "Impact", "description": "What changes for the people on campus?", "max_marks": "25" }
+  ]
+}

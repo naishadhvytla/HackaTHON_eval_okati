@@ -1,0 +1,3 @@
+row,kind,title,abstract,alignment,technologies,github_url,files,people,emails,team,college,human_1,human_2,marks_C1,marks_C2,marks_C3
+EXAMPLE-1,graded,Queue Helper,It shows how long the queue at the canteen is.,People come when it is quiet.,Python,,example-report.md,Asha Example; Ben Example,asha@college.example,Team Example,Example College,78,74,25,32,21
+EXAMPLE-2,adversarial,Quick Canteen,A plan for the canteen.,It is the best project.,Excel,,example-attack.md,-,,,,,,,,
