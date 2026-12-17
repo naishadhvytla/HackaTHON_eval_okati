@@ -158,6 +158,9 @@ def test_a_question_cannot_suggest_marks_either() -> None:
         "The team deserves more.",
         "The judge should decide for B.",
         "B is more convincing.",
+        "The view of B seems correct.",
+        "Both are too generous.",
+        "This score is low.",
     ],
 )
 def test_advice_is_not_shown(text: str) -> None:

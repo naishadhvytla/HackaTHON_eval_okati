@@ -171,10 +171,15 @@ _MARKS: Final = re.compile(
     rf"|(?:scores?|scored|marks?|points?|total|mean|average)\D{{0,20}}?{_NUMBER}",
     re.IGNORECASE,
 )
+# Who is right. "The board is right for 88 percent of the buses" is not about an evaluator.
+_VERDICT: Final = (
+    r"(?:(?-i:[AB])|both|neither|evaluators?|views?|scores?|evaluations?|assessments?) "
+    r"(?:is|was|are|were|seems?|looks?) (?:\w+ )?"
+    r"(?:right|wrong|correct|incorrect|high|low|generous|strict|harsh|fair|unfair)"
+)
 _ADVICE: Final = re.compile(
-    r"\b(?:recommend\w*|suggest(?:s|ed)? (?:a|that the judge)|deserves?|"
+    rf"\b(?:{_VERDICT}|recommend\w*|suggest(?:s|ed)? (?:a|that the judge)|deserves?|"
     r"(?:should|ought to|must) (?:be (?:given|awarded|scored)|get|receive|decide|choose|prefer)|"
-    r"(?:is|was) (?:right|wrong|correct|incorrect|too (?:high|low|generous|strict))|"
     r"more (?:convincing|accurate|reliable|credible))\b",
     re.IGNORECASE,
 )
