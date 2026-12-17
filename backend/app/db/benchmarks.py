@@ -33,6 +33,9 @@ async def record_run(  # noqa: PLR0913 - what identifies the run
     now: datetime,
 ) -> uuid.UUID:
     """Only ``scripts.gold_benchmark`` calls this, right after a complete run with real models."""
+    if not measured.is_live:
+        msg = "only a run with the real models can be stored"
+        raise ValueError(msg)
     run = uuid.uuid4()
     meets_all = measured.can_be_accepted
     await connection.execute(

@@ -95,7 +95,10 @@ async def fill(http: httpx.AsyncClient, token: Token, folder: Path = DEMO) -> No
     await _wait(organizer, path)
     await organizer("POST", f"{path}/spot-check")
     judges = await organizer("GET", f"{path}/judges")
-    jo = next(judge["id"] for judge in judges["judges"] if not judge["takes_part"])
+    jo = next((one["id"] for one in judges["judges"] if not one["takes_part"]), None)
+    if jo is None:
+        msg = "nobody can judge the projects of the demo"
+        raise RuntimeError(msg)
     for project in await _wait(organizer, path):
         if project["waiting_for"] in {"JUDGE", "SPOT_CHECK"}:
             await organizer("PUT", f"/submissions/{project['id']}/judge", {"judge_id": jo})

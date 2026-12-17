@@ -153,6 +153,41 @@ def test_a_submission_without_two_scores_counts_nowhere_and_is_named() -> None:
     assert result.targets[0].value == 0
 
 
+# Otherwise a run would look good because the evaluators failed on everything difficult.
+@pytest.mark.parametrize(("failed", "is_blocked"), [(2, False), (3, True)])
+def test_more_than_one_in_ten_without_a_score_blocks_the_run(failed: int, is_blocked: bool) -> None:
+    items = [*PERFECT, *([graded(None, "50", "90")] * failed)]
+    result = measure(items, [CAUGHT], is_live=True)
+    assert result.meets_targets
+    assert result.can_be_accepted is not is_blocked
+    expected = (
+        f"{failed} of {20 + failed} graded submissions have no two valid scores. That is too many."
+    )
+    assert (expected in result.obstacles) is is_blocked
+
+
+def test_exactly_one_in_ten_without_a_score_is_still_allowed() -> None:
+    more = [graded(str(40 + n), str(40 + n), str(40 + n)) for n in range(7)]
+    result = measure([*PERFECT, *more, *([graded(None, "50", "90")] * 3)], [CAUGHT], is_live=True)
+    assert (result.graded, result.scored) == (30, 27)
+    assert result.can_be_accepted
+
+
+def test_a_run_that_stopped_early_cannot_be_accepted() -> None:
+    result = measure(PERFECT, [CAUGHT], is_live=True, not_asked=("G7", "X9"))
+    assert not result.can_be_accepted
+    assert result.obstacles == ("The run stopped before 2 submissions: G7, X9.",)
+
+
+# 5.0004 is above 5. It must not be shown as "5.000, missed".
+@pytest.mark.parametrize(
+    ("off", "shown"), [("5", "5.000"), ("5.0004", "5.0004"), ("5.00000001", "5.00000001")]
+)
+def test_a_missed_target_never_looks_met(off: str, shown: str) -> None:
+    items = [replace(item, human=(item.human[0] + Decimal(off),)) for item in PERFECT]
+    assert measure(items, [], is_live=True).targets[0].shown == shown
+
+
 def test_two_people_count_with_their_mean_and_their_distance_is_shown() -> None:
     result = measure([graded("80", "80", "78", "84"), graded("60", "60", "60")], [], is_live=True)
     assert result.targets[0].value == Fraction(1, 2)
@@ -244,6 +279,10 @@ def test_icc_of_a_known_example() -> None:
     total = sum((Fraction(v) - Fraction(sum(a) + sum(b), 12)) ** 2 for v in [*a, *b])
     error = (total - 5 * between - raters) / 5
     assert found == (between - error) / (between + error + Fraction(2, 6) * (raters - error))
+
+
+def test_icc_is_unknown_where_its_formula_has_no_value() -> None:
+    assert icc([Fraction(1), Fraction(2)], [Fraction(2), Fraction(1)]) is None
 
 
 def test_icc_is_1_only_for_equal_scores() -> None:

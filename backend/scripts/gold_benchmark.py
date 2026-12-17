@@ -40,7 +40,7 @@ from app.intake.github import github_client
 from app.reports.benchmark import Measured
 from app.reports.gold import GoldSet, GoldSetError, load_gold_set
 from app.reports.report import write_report
-from app.reports.run import Outcome, measure_run, prepare, run_all
+from app.reports.run import Outcome, measure_run, packages_fingerprint, prepare, run_all
 from scripts.live import Setup, StoppedError, check_cost, live_setup
 
 DEFAULT_MAX_COST: Final = Decimal(10)
@@ -77,10 +77,10 @@ async def _evaluate(
         prepared = await prepare(gold, folder, github=github, max_chars=setup.max_chars)
     check_cost(prepared, setup, max_cost)
     results = folder / "runs" / started.strftime("%Y%m%dT%H%M%SZ")
-    results.mkdir(parents=True)
+    (results / "answers").mkdir(parents=True)
 
     def done(outcome: Outcome) -> None:
-        _keep(results, f"{outcome.item.row}.json", outcome.to_json())
+        _keep(results / "answers", f"{outcome.item.row}.json", outcome.to_json())
         print(f"  {outcome.item.row}: done", flush=True)
 
     outcomes = await run_all(
@@ -89,6 +89,7 @@ async def _evaluate(
         policy=setup.policy,
         prices=setup.prices,
         concurrent=setup.concurrent,
+        max_cost=max_cost,
         on_done=done,
     )
     return results, outcomes
@@ -103,7 +104,9 @@ def _finish(  # noqa: PLR0913 - what identifies the run
     title: str,
     started: datetime,
 ) -> Measured:
-    measured = measure_run(outcomes, is_live=setup.is_live)
+    asked = {outcome.item.row for outcome in outcomes}
+    not_asked = [item.row for item in gold.items if item.row not in asked]
+    measured = measure_run(outcomes, is_live=setup.is_live, not_asked=not_asked)
     report = write_report(
         measured,
         outcomes,
@@ -122,6 +125,7 @@ def _finish(  # noqa: PLR0913 - what identifies the run
             "models": setup.models,
             "prompt_version": PROMPT_VERSION,
             "gold_set": gold.fingerprint,
+            "packages": packages_fingerprint(outcomes),
             "started_at": started.isoformat(),
             "measured": measured.to_json(),
         },

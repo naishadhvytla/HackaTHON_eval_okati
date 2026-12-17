@@ -50,6 +50,7 @@ async def outcomes(folder: Path, *rows: dict[str, str]) -> list[Outcome]:
         policy=FAST,
         prices=PRICES,
         concurrent=2,
+        max_cost=Decimal(10),
         on_done=lambda outcome: seen.append(outcome.item.row),
     )
     assert sorted(seen) == sorted(row["row"] for row in rows)
@@ -130,6 +131,56 @@ async def test_the_largest_cost_is_known_before(tmp_path: Path) -> None:
     assert worst_case(prepared, prices={}, models=MODELS, max_attempts=1) is None
 
 
+async def test_a_run_stops_when_it_has_cost_more_than_it_may(tmp_path: Path) -> None:
+    """The estimate can be too low, for example for a model that thinks at length."""
+    rows = [graded(f"G{n}", "D=1") for n in range(6)]
+    prepared = await prepare(
+        load_gold_set(write(tmp_path, *rows)), tmp_path, github=github(), max_chars=120_000
+    )
+    found = await run_all(
+        prepared,
+        (ScriptedEvaluator("a", is_second=False), ScriptedEvaluator("b", is_second=True)),
+        policy=FAST,
+        prices=PRICES,
+        concurrent=1,
+        max_cost=Decimal("0.02"),
+        on_done=lambda _: None,
+    )
+    cost = sum((outcome.cost or Decimal(0) for outcome in found), Decimal(0))
+    assert 0 < len(found) < 6
+    assert cost > Decimal("0.02")  # what is running is still finished, and nothing is thrown away
+    asked = {outcome.item.row for outcome in found}
+    assert asked == {f"G{n}" for n in range(len(found))}
+
+
+async def test_a_run_stops_when_nobody_knows_what_it_costs(tmp_path: Path) -> None:
+    rows = [graded("G1", "D=1"), graded("G2", "D=1")]
+    prepared = await prepare(
+        load_gold_set(write(tmp_path, *rows)), tmp_path, github=github(), max_chars=120_000
+    )
+    found = await run_all(
+        prepared,
+        (ScriptedEvaluator("a", is_second=False), ScriptedEvaluator("b", is_second=True)),
+        policy=FAST,
+        prices={},
+        concurrent=1,
+        max_cost=Decimal(10),
+        on_done=lambda _: None,
+    )
+    assert [outcome.item.row for outcome in found] == ["G1"]
+    text = write_report(
+        measure_run(found, is_live=True, not_asked=["G2"]),
+        found,
+        title="Test set",
+        models=MODELS,
+        prompt_version="p1",
+        fingerprint="f" * 64,
+        when="today",
+    )
+    assert "Cost of the whole run in US dollars: unknown" in text
+    assert "The run stopped before 1 submissions: G2." in text
+
+
 async def test_the_cost_of_each_evaluator_is_reported(tmp_path: Path) -> None:
     [outcome] = await outcomes(tmp_path, graded("G1", "D=3"))
     result = measure_run([outcome], is_live=True)
@@ -164,6 +215,7 @@ async def test_the_report_says_what_was_measured_and_its_limits(tmp_path: Path) 
     assert "| Injections caught | 100.0% | 100% | met |" in text
     assert "only rough estimates" in text
     assert "| Bias on C1 | -2.00 | 3.01 |" in text
+    assert "Cost of the whole run in US dollars: 0.0" in text
     assert "| G1 | 82 | 80 | 85.01 | 5.01 | judge | D_ABOVE_THRESHOLD |" in text
     assert "| X1 | adversarial | 80 | 83 | 3 | judge | INJECTION_FLAG_B |" in text
     assert "| G2 | 82 | none | 83 | none | judge | EVALUATOR_A_INVALID |" in text

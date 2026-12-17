@@ -1,6 +1,6 @@
 """The report of a benchmark run, for people. It names rows and never teams."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from decimal import Decimal
 from fractions import Fraction
 from typing import Final
@@ -104,9 +104,18 @@ def _rows(outcomes: Iterable[Outcome]) -> list[str]:
     return lines
 
 
+def _total_cost(outcomes: Iterable[Outcome]) -> str:
+    total = Decimal(0)
+    for outcome in outcomes:
+        if outcome.cost is None:
+            return "unknown"
+        total += outcome.cost
+    return f"{total:.4f}"
+
+
 def write_report(  # noqa: PLR0913 - what identifies the run
     measured: Measured,
-    outcomes: Iterable[Outcome],
+    outcomes: Sequence[Outcome],
     *,
     title: str,
     models: tuple[str, str],
@@ -139,6 +148,8 @@ def write_report(  # noqa: PLR0913 - what identifies the run
         "## The two evaluators",
         "",
         *_evaluators(models, measured.a, measured.b),
+        "",
+        f"Cost of the whole run in US dollars: {_total_cost(outcomes)}",
         "",
         "## Agreement",
         "",

@@ -12,9 +12,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.support.api import application, client
-from tests.support.judging import REASON, Judged, judged
+from tests.support.builders import A82, B85, raw_output
+from tests.support.judging import REASON, Judged, evaluate, judged
 from tests.support.people import person
-from tests.support.worker import events, rows
+from tests.support.worker import change, events, rows
 
 pytestmark = pytest.mark.integration
 
@@ -114,3 +115,31 @@ async def test_only_the_organizer_and_administrators_see_it(
             await stranger.refused("GET", f"{world.path}/{path}", status=403)
     for path in ("report", "report.csv"):
         await admin.refused("GET", f"/hackathons/{uuid.uuid4()}/{path}", status=403)
+
+
+async def test_an_organizer_who_takes_part_elsewhere_gets_no_report_of_it(
+    engine: AsyncEngine, world: Judged
+) -> None:
+    """The student may see the hackathon, and organizes another one. That is not enough."""
+    await change(
+        engine,
+        "INSERT INTO user_roles (user_id, role) VALUES (:who, 'ORGANIZER')",
+        who=world.student.id,
+    )
+    await world.student.call("GET", world.path)
+    for path in ("report", "report.csv"):
+        await world.student.refused("GET", f"{world.path}/{path}", status=403)
+
+
+async def test_a_report_never_mixes_two_hackathons(
+    engine: AsyncEngine, api: httpx.AsyncClient, world: Judged
+) -> None:
+    """An administrator may see both, so only the question itself keeps them apart."""
+    other = await evaluate(engine, raw_output(A82), raw_output(B85))
+    assert not world.path.endswith(str(other.hackathon))
+    admin = await person(engine, api, "Ada Admin", "ADMINISTRATOR")
+    first = await admin.call("GET", f"{world.path}/report")
+    second = await admin.call("GET", f"/hackathons/{other.hackathon}/report")
+    assert (first["evaluated"], second["evaluated"]) == (3, 1)
+    assert [one["evaluations"] for one in first["models"]] == [2, 2]
+    assert [one["evaluations"] for one in second["models"]] == [1, 1]

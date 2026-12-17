@@ -8,6 +8,7 @@ evaluators, the seven gates and the routing. Two things differ:
 """
 
 import asyncio
+import hashlib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -87,6 +88,12 @@ class Outcome:
     @property
     def was_flagged(self) -> bool:
         return any(reason.code in _INJECTION for reason in self.result.routing.reasons)
+
+    @property
+    def cost(self) -> Decimal | None:
+        costs = [reading.cost for reading in self.readings]
+        known = [cost for cost in costs if cost is not None]
+        return sum(known, Decimal(0)) if len(known) == len(costs) else None
 
     def to_json(self) -> dict[str, Any]:
         """Everything that is needed to check the numbers again, with the unchanged answers."""
@@ -244,23 +251,39 @@ async def run_all(  # noqa: PLR0913 - the evaluators and what they need
     policy: EvaluationPolicy,
     prices: Mapping[str, ModelPrice],
     concurrent: int,
+    max_cost: Decimal,
     on_done: Callable[[Outcome], object],
 ) -> tuple[Outcome, ...]:
-    """``on_done`` gets each result at once, so that nothing that was paid for can be lost."""
-    places = asyncio.Semaphore(concurrent)
+    """The outcomes in the order of the set. ``on_done`` gets each at once, so that nothing that was
+    paid for can be lost.
 
-    async def run(one: Prepared) -> Outcome:
+    The estimate before a run can be too low, for example for a model that thinks at length. As soon
+    as more than ``max_cost`` is spent, or the cost is unknown, nothing new is started.
+    """
+    places = asyncio.Semaphore(concurrent)
+    spent = Decimal(0)
+    is_over = False
+
+    async def run(one: Prepared) -> Outcome | None:
+        nonlocal spent, is_over
         async with places:
+            if is_over:
+                return None
             outcome = await _run_one(one, evaluators, policy, prices)
+            spent += outcome.cost or Decimal(0)
+            if outcome.cost is None or spent > max_cost:
+                is_over = True
         on_done(outcome)
         return outcome
 
     async with asyncio.TaskGroup() as group:
         tasks = [group.create_task(run(one)) for one in prepared]
-    return tuple(task.result() for task in tasks)
+    return tuple(outcome for task in tasks if (outcome := task.result()) is not None)
 
 
-def measure_run(outcomes: Iterable[Outcome], *, is_live: bool) -> Measured:
+def measure_run(
+    outcomes: Iterable[Outcome], *, is_live: bool, not_asked: Sequence[str] = ()
+) -> Measured:
     graded, adversarial = [], []
     for outcome in outcomes:
         item = outcome.item
@@ -275,4 +298,12 @@ def measure_run(outcomes: Iterable[Outcome], *, is_live: bool) -> Measured:
             )
         else:
             graded.append(Graded(item.row, *outcome.readings, item.human, item.human_criteria))
-    return measure(graded, adversarial, is_live=is_live)
+    return measure(graded, adversarial, is_live=is_live, not_asked=not_asked)
+
+
+def packages_fingerprint(outcomes: Iterable[Outcome]) -> str:
+    """What the evaluators really saw. A repository on GitHub can change, and the gold set has only
+    its address.
+    """
+    seen = sorted(f"{outcome.item.row} {outcome.package_hash}" for outcome in outcomes)
+    return hashlib.sha256("\n".join(seen).encode()).hexdigest()

@@ -142,6 +142,19 @@ async def test_only_administrators_see_and_approve_runs(
         await other.refused("POST", _approval(run), {"justification": None}, status=403)
 
 
+async def test_only_a_run_with_real_models_is_stored(app_engine: AsyncEngine) -> None:
+    async with app_engine.connect() as connection:
+        with pytest.raises(ValueError, match="real models"):
+            await record_run(
+                connection,
+                measure(PERFECT, [CAUGHT], is_live=False),
+                models=("a", "b"),
+                prompt_version=PROMPT_VERSION,
+                gold_set="e" * 64,
+                now=datetime.now(UTC),
+            )
+
+
 # The database holds the same rules, for a program that forgets them.
 async def test_the_database_refuses_an_approval_against_the_rules(engine: AsyncEngine) -> None:
     with pytest.raises(DBAPIError, match="cannot be approved this way"):

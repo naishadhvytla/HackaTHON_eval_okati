@@ -52,7 +52,11 @@ COLUMNS: Final = (
 )
 _MARKS: Final = "marks_"
 # It becomes the name of a file with the answers.
-_ROW_NAME: Final = re.compile(r"[A-Za-z0-9_-]{1,32}")
+_ROW_NAME: Final = re.compile(
+    # Windows keeps these names for devices: what is written to NUL.json is gone.
+    r"(?!(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$)[a-z0-9_-]{1,32}",
+    re.IGNORECASE,
+)
 
 
 class GoldSetError(Exception):
@@ -213,7 +217,7 @@ class _Reader:
         found = []
         for name in names:
             path = self.folder / FILES / name
-            if Path(name).name != name or not path.is_file():
+            if Path(name).name != name or ":" in name or not path.is_file():
                 row.wrong(f"the file {name} is not in the folder {FILES}.")
                 continue
             data = path.read_bytes()
@@ -257,9 +261,9 @@ class _Reader:
                 )
                 continue
             yield self._item(_Row(cells, name, self.problems), problem, rubric)
-            if name in seen:
+            if name.casefold() in seen:  # G1.json and g1.json are one file on Windows
                 self.problems.append(f"Row {name} is there more than once.")
-            seen.add(name)
+            seen.add(name.casefold())
         if reader.line_num <= 1:
             self.problems.append(f"{TABLE} has no rows.")
 

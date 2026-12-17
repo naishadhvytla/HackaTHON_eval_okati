@@ -115,3 +115,27 @@ def test_the_command_without_options_runs_the_recorded_demo(
 ) -> None:
     monkeypatch.setattr(run_demo, "EVIDENCE", tmp_path)
     assert run_demo.main([]) == 0
+
+
+@pytest.mark.parametrize("missing", ["submissions.csv", "expected.csv"])
+def test_a_case_that_is_missing_on_one_side_is_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], missing: str
+) -> None:
+    folder = tmp_path / "demo"
+    shutil.copytree(DEMO, folder)
+    table = folder / missing
+    lines = table.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept = [line for line in lines if not line.startswith("D04,")]
+    table.write_text("".join(kept), encoding="utf-8")
+    assert run_demo.run(folder, tmp_path, is_live=False) == 1
+    assert "Not as expected: D04." in capsys.readouterr().out
+
+
+def test_two_projects_with_one_title_would_share_an_answer(tmp_path: Path) -> None:
+    folder = tmp_path / "demo"
+    shutil.copytree(DEMO, folder)
+    table = folder / "submissions.csv"
+    text = table.read_text(encoding="utf-8")
+    table.write_text(text.replace("Lab Slot Finder", "Queue Helper"), encoding="utf-8")
+    with pytest.raises(ValueError, match="same title"):
+        recorded_evaluators(folder)

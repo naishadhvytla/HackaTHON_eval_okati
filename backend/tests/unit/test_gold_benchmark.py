@@ -1,6 +1,7 @@
 """The script for the benchmark: what it refuses, what it keeps and what it prints."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,8 @@ import pytest
 from pydantic import SecretStr
 
 from app.config import ConfigurationError, ModelPrice, Settings
+from app.evaluation.adapters import CallResult
+from app.evaluation.prompts import Message
 from e2e.evaluators import ScriptedEvaluator
 from scripts import gold_benchmark, live
 from tests.unit.reports.test_gold import ROW, write
@@ -45,16 +48,13 @@ def test_a_scripted_run_is_kept_but_can_never_be_accepted(
     assert "it cannot be accepted" in printed
     assert "Asha" not in printed
     [run] = (folder / "runs").iterdir()
-    assert sorted(path.name for path in run.iterdir()) == [
-        "G1.json",
-        "X1.json",
-        "metrics.json",
-        "report.md",
-    ]
+    assert sorted(path.name for path in run.iterdir()) == ["answers", "metrics.json", "report.md"]
+    assert sorted(path.name for path in (run / "answers").iterdir()) == ["G1.json", "X1.json"]
     metrics = json.loads((run / "metrics.json").read_text(encoding="utf-8"))
     assert metrics["is_live"] is False
     assert metrics["models"] == ["scripted-a", "scripted-b"]
     assert len(metrics["gold_set"]) == 64
+    assert len(metrics["packages"]) == 64
     assert metrics["measured"]["graded"] == 1
 
 
@@ -176,3 +176,24 @@ def test_a_database_that_does_not_work_is_noticed_before_anything_costs_money(
     assert message in printed
     assert "Nothing was sent." in printed
     assert not (folder / "runs").exists()
+
+
+def test_a_run_that_became_too_expensive_is_kept_and_cannot_be_accepted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both models wrote far more than expected."""
+
+    class Talkative(ScriptedEvaluator):
+        async def call(self, messages: list[Message]) -> CallResult:
+            return replace(await super().call(messages), completion_tokens=1_000_000)
+
+    talkative = Talkative("model-a", is_second=False), Talkative("model-b", is_second=True)
+    configured = settings(max_concurrent_evaluations=1)
+    monkeypatch.setattr(live, "load_settings", lambda: configured)
+    monkeypatch.setattr(live, "build_live_evaluators", lambda _: talkative)
+    monkeypatch.setattr(gold_benchmark, "github_client", lambda _: github())
+    folder = write(tmp_path, ROW, ROW | {"row": "G2"})
+    assert gold_benchmark.main([str(folder), "--max-cost", "1"]) == 0
+    printed = capsys.readouterr().out
+    assert "The run stopped before 1 submissions: G2." in printed
+    assert len(list((folder / "runs").glob("*/answers/*.json"))) == 1

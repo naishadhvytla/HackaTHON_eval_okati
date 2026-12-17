@@ -49,6 +49,9 @@ class RecordedEvaluator:
 def recorded_evaluators(folder: Path = DEMO) -> tuple[RecordedEvaluator, RecordedEvaluator]:
     with (folder / "submissions.csv").open(encoding="utf-8", newline="") as file:
         titles = {row["row"]: row["title"] for row in csv.DictReader(file)}
+    if len(set(titles.values())) < len(titles):
+        msg = "two projects have the same title, so their answers cannot be told apart"
+        raise ValueError(msg)
 
     def evaluator(name: str) -> RecordedEvaluator:
         paths = (

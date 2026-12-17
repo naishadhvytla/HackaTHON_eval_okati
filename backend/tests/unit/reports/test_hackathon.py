@@ -175,6 +175,6 @@ def test_the_table_says_who_gave_the_score() -> None:
 
 @pytest.mark.parametrize("name", ["=1+1", "+1", "-1", "@SUM(A1)", "\t=1", " =1"])
 def test_a_name_is_never_run_as_a_formula(name: str) -> None:
-    [line] = _read(write_table([project(None, None, team=name, title=name, judge=name)]))
-    for column in ("team", "project", "judge"):
+    [line] = _read(write_table([project(None, None, name, team=name, title=name, judge=name)]))
+    for column in ("team", "project", "judge", "reasons_for_a_judge"):
         assert line[column] == f"'{name}"

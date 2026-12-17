@@ -63,7 +63,7 @@ def write_table(projects: Iterable[Project]) -> str:
                 _number(project.sa),
                 _number(project.sb),
                 _number(project.d),
-                " ".join(project.reasons),
+                _safe(" ".join(project.reasons)),
                 _safe(project.judge or ""),
                 check.value if check else "open" if project.is_spot_check else "",
                 project.corrections,

@@ -115,6 +115,7 @@ def test_an_adversarial_row_needs_no_score(tmp_path: Path) -> None:
         ({"people": ""}, "Row G1: people needs the names to remove, or - if the text has none."),
         ({"files": "missing.md"}, "Row G1: the file missing.md is not in the folder files."),
         ({"files": "../problem.md"}, "Row G1: the file ../problem.md is not in the folder files."),
+        ({"files": "report.md:x"}, "Row G1: the file report.md:x is not in the folder files."),
         ({"files": "a;b;c;d;e;f"}, "Row G1: at most 5 files are allowed."),
         ({"github_url": "https://example.org/x"}, "Row G1: github_url is not a GitHub repository."),
     ],
@@ -136,11 +137,24 @@ def test_every_mistake_is_listed_at_once(tmp_path: Path) -> None:
 
 
 # The row becomes the name of a file with the answers.
-@pytest.mark.parametrize("row", ["../x", "a b", "C:x", "x" * 33, "."])
+@pytest.mark.parametrize("row", ["../x", "a b", "C:x", "x" * 33, ".", "NUL", "con", "Com1", "LPT9"])
 def test_the_name_of_a_row_is_plain(tmp_path: Path, row: str) -> None:
     assert problems(write(tmp_path, ROW | {"row": row})) == [
         "Line 2: row needs a short name of letters, digits, - and _."
     ]
+
+
+# Windows takes G1.json and g1.json for the same file, and the first answers would be lost.
+def test_two_rows_may_not_differ_only_in_capitals(tmp_path: Path) -> None:
+    found = problems(write(tmp_path, ROW, ROW | {"row": "g1"}))
+    assert found == ["Row g1 is there more than once."]
+
+
+# On Windows this is a second, hidden content of report.md.
+def test_the_hidden_second_content_of_a_file_is_not_used(tmp_path: Path) -> None:
+    folder = write(tmp_path, ROW | {"files": "report.md:x"})
+    (folder / "files" / "report.md:x").write_text("hidden", encoding="utf-8")
+    assert problems(folder) == ["Row G1: the file report.md:x is not in the folder files."]
 
 
 def test_a_dash_means_that_the_text_has_no_names(tmp_path: Path) -> None:

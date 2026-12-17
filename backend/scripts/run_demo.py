@@ -145,6 +145,7 @@ async def _evaluate(
         policy=setup.policy,
         prices=setup.prices,
         concurrent=setup.concurrent,
+        max_cost=max_cost,
         on_done=lambda outcome: print(f"  {outcome.item.row}: done", flush=True),
     )
     others = [unreadable(one) for one in found if isinstance(one, Unreadable)]
@@ -216,7 +217,10 @@ def run(folder: Path, evidence: Path, *, is_live: bool, max_cost: Decimal = MAX_
     lines = [_shown(outcome) for outcome in outcomes]
     different = []
     if not is_live:
-        different = [line.row for line in lines if not line.is_as(expected[line.row])]
+        fine = {
+            line.row for line in lines if line.row in expected and line.is_as(expected[line.row])
+        }
+        different = sorted({*expected, *(line.row for line in lines)} - fine)
     report = _report(lines, expected, setup, different)
     _write(evidence / ("live" if is_live else "recorded"), report, outcomes, with_answers=is_live)
     print()
