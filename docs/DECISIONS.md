@@ -173,3 +173,14 @@ Note on DEC-33: its clause "NaN and Infinity are rejected as numbers" is superse
 | DEC-116 | When a page cannot be refreshed | It keeps what it shows and says that the connection is interrupted. An error takes the place of a page only if there is nothing to show. | Nobody may lose text because of a short break in the connection. |
 | DEC-117 | Two people write on one project | The form follows the teammates as long as nothing was typed. After that, the person chooses whose version counts. Nothing is overwritten in silence. | FR-04. A team shares one form. |
 | DEC-118 | Browser for the tests | Microsoft Edge, which every Windows computer has (`E2E_BROWSER` selects another). The tests start their own system on their own ports. | Nothing has to be downloaded. Firefox and Safari are still open (NFR-10). |
+
+## J. Phase 6 decisions (benchmark, reports, demo pack; from 17 Dec 2026)
+
+| ID | Topic | Decision | Why |
+|---|---|---|---|
+| DEC-119 | Accepting a benchmark | A run and its approval are two records that never change. An approval counts only for exactly the two models and the prompt of its run. If all five targets are met, an administrator accepts it without a reason. Otherwise only an exception with a written reason is possible. An exception needs a stored run too. | SRS 12, DEC-07. The numbers say nothing about another model or prompt. |
+| DEC-120 | Runs that cannot be accepted | Fewer than 20 graded submissions with two valid scores; more than one in ten without them; no attack in the set; an attack that an evaluator did not answer; a run that stopped early; answers that do not come from the real models. | SRS 12 gives the targets. These rules keep a run from looking better than it is. The limit of one in ten is ours. |
+| DEC-121 | A change of the rubric | The fingerprint of the gold set, with its rubric, is stored with the run, but another rubric in a hackathon does not end the approval. **Open question for the owner:** the SRS asks for a new benchmark after any rubric change, and every hackathon has its own rubric. | Taken literally, automatic finalization would need graded submissions for every new rubric. It is switched off until the owner decides. |
+| DEC-122 | Agreed but wrong | The share is taken of the submissions with D at most 5.00, not of all. | The stricter reading of the SRS. |
+| DEC-123 | Cost in the report | For each model from its tokens at today's prices, and the total as it was recorded at the time. If one part is unknown, the total is unknown. | FR-17. A number that leaves something out would look like the whole. |
+| DEC-124 | Export | One line for each submission, with names and scores. Each download is in the audit log, looking at the page is not. | FR-17. |

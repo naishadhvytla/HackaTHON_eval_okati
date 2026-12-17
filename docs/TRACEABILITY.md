@@ -51,7 +51,7 @@ Each requirement in the SRS (`docs/source/SRS.pdf`), and each build invariant, i
 | FR-14 | Review queue; assigned judge only; not own team; justification of 30+ characters; finalize once | `review/assignments.py`, `review/decisions.py`, `api/reviews.py` | `tests/integration/test_reviews_api.py` (all) | 4 | proven |
 | FR-15 | Finalized scores change only through a justified, audited correction record | `review/release.py`, `db/` triggers | Database part: `tests/integration/test_schema_rules.py::test_h1_the_app_role_cannot_rewrite_history`. Correction records: `tests/integration/test_results_api.py::test_tc22_*`, `::test_tc23_*` | 3, 4 | proven |
 | FR-16 | Release results singly or in bulk; students see released results only | `review/release.py`, `review/feedback.py`, `api/results.py` | `tests/integration/test_results_api.py::test_tc24_*`, `::test_fr16_*`, `::test_results_are_released_to_each_team` | 4 | proven |
-| FR-17 | Reports and CSV export for organizers and admins | `reports/` | `tests/integration/test_reports.py::test_report_matches_prepared_dataset` | 6 | planned |
+| FR-17 | Reports and CSV export for organizers and admins | `reports/hackathon.py`, `reports/table.py`, `db/report.py`, `api/reports.py` | `tests/unit/reports/test_hackathon.py::test_fr17_*`, `tests/integration/test_report_api.py::test_fr17_*`, `::test_the_export_has_every_submission_and_is_in_the_log` | 6 | proven |
 | FR-18 | Append-only, hash-chained audit log; chain check | `audit/`, `scripts/audit_check.py` | `tests/integration/test_audit_store.py`, `tests/integration/test_audit_check.py`, `tests/integration/test_schema_rules.py::test_h4_*`, `tests/unit/audit/test_chain.py` | 3 | proven |
 
 ## Business rules
@@ -67,7 +67,7 @@ Each requirement in the SRS (`docs/source/SRS.pdf`), and each build invariant, i
 | BR-07 | A judge justifies every final score | `review/` | `tests/integration/test_reviews_api.py::test_tc21_a_decision_needs_a_score_and_a_reason` | 4 | proven |
 | BR-08 | Scores never modified silently; changes are justified, audited corrections | `review/release.py`, `db/` triggers | Database part: `tests/integration/test_schema_rules.py::test_h1_*`; `tests/integration/test_results_api.py::test_tc22_*`, `::test_tc23_*` | 3, 4 | proven |
 | BR-09 | No score shopping; retries only for network, rate-limit, timeout and schema failures | `evaluation/retry.py`, `worker/`, `db/` | `tests/unit/evaluation/test_retry.py::test_gate_2_to_7_failure_is_never_retried`, `::test_client_error_is_never_retried`, `test_orchestrator.py::test_valid_pair_above_5_is_never_re_run`, `tests/integration/test_worker.py::test_a_result_that_can_never_be_stored_goes_to_review_and_is_not_rerun`, `::test_two_starts_at_once_cannot_give_a_submission_two_evaluations`; residual risk in DEC-73 | 2, 3 | proven |
-| BR-10 | Agreement is consistency, not correctness; quality is checked on the gold set | `scripts/gold_benchmark.py`, `reports/benchmark.py` | `tests/unit/reports/test_gold_metrics.py`, TC-29 run | 6 | planned |
+| BR-10 | Agreement is consistency, not correctness; quality is checked on the gold set | `scripts/gold_benchmark.py`, `reports/benchmark.py` | `tests/unit/reports/test_benchmark.py`, TC-29 run | 6 | built; the real run needs the gold set |
 | BR-11 | Public registration never grants Organizer, Judge or Administrator | `auth/`, `api/` | `tests/integration/test_accounts_api.py::test_tc01_*`, `tests/integration/test_rls.py::test_nobody_can_give_themselves_a_role` | 4 | proven |
 | BR-12 | Similarity signals are hints only, never proof of plagiarism | none | none | none | not built (no similarity feature in this release) |
 
@@ -138,7 +138,7 @@ Each requirement in the SRS (`docs/source/SRS.pdf`), and each build invariant, i
 | TC-26 | Audit row changed directly in the database | Chain check reports tampering | FR-18 | `tests/integration/test_audit_store.py::test_tc26_a_row_changed_by_a_superuser_is_detected`, `tests/integration/test_audit_check.py::test_tc26_the_first_changed_row_is_named`, `::test_an_anchor_exposes_a_deleted_end_of_the_log`; `tests/integration/test_admin_api.py::test_tc26_*` | 3 | proven |
 | TC-27 | Frontend build scanned for secret key patterns | None found | SEC-05 | `frontend/e2e/anybody.spec.ts::TC-27` | 5 | proven |
 | TC-28 | Random spot-check sample of auto-finalized results | Selected at random and logged | FR-13 | `tests/integration/test_spot_check_draw.py::test_tc28_a_share_of_the_auto_finalized_jobs_is_drawn_and_logged` | 3 | proven |
-| TC-29 | Gold-set benchmark run | Five targets plus invalid rate, bias and cost reported | Gold-set rule | `scripts/gold_benchmark.py` run, report in `docs/evidence/benchmark/` | 6 | planned |
+| TC-29 | Gold-set benchmark run | Five targets plus invalid rate, bias and cost reported | Gold-set rule | `tests/integration/test_benchmarks_api.py::test_tc29_*` with scripted evaluators; the real run with `scripts/gold_benchmark.py --store` | 6 | built; waits for the gateway and the gold set |
 | TC-30 | Representative users complete core tasks | Tasks done; issues logged | NFR-08 | Usability session notes in `docs/evidence/usability/` | 8 | planned |
 
 ## Baseline decisions (SRS section 15)
@@ -172,7 +172,7 @@ Each requirement in the SRS (`docs/source/SRS.pdf`), and each build invariant, i
 | UC-05 | Create and manage a hackathon | Organizer | `api/hackathons.py` | Organizer hackathons | proven |
 | UC-06 | Define and approve a rubric | Organizer | `api/rubrics.py` | Rubric builder | proven |
 | UC-07 | Manage submissions and start evaluation | Organizer | `api/evaluations.py` | Submission monitor | proven |
-| UC-08 | Monitor progress and view reports | Organizer | `reports/` | Reports and CSV | planned |
+| UC-08 | Monitor progress and view reports | Organizer | `reports/`, `api/reports.py` | Submissions, report and CSV | proven |
 | UC-09 | Review a flagged evaluation | Judge | `api/reviews.py` | Judge queue | proven |
 | UC-10 | Compare AI evaluations and evidence | Judge | `api/reviews.py` | Side-by-side comparison | proven |
 | UC-11 | Finalize a score with a justification | Judge | `review/decisions.py` | Justification form | proven |
@@ -188,10 +188,10 @@ Each requirement in the SRS (`docs/source/SRS.pdf`), and each build invariant, i
 
 | Criterion | How it is proven | Status |
 |---|---|---|
-| All FR acceptance criteria met | The FR table above is all `proven` | planned |
+| All FR acceptance criteria met | The FR table above is all `proven` | proven, apart from a real Supabase project (FR-01) |
 | Verification-threshold, output-validation and injection tests pass | TC-09 to TC-20 `proven` | proven |
 | Every role-permission test passes | TC-01, TC-02, TC-21, TC-24 `proven` | proven, also for the pages: `frontend/e2e/administrator.spec.ts` |
-| Gold-set benchmark accepted (MAE ≤ 5.0, within-5 ≥ 80%, Spearman ≥ 0.80, agreed-but-wrong ≤ 10%, injection catch 100%) | TC-29 report; an accepted `benchmark_runs` row | planned |
-| Auto-finalization stays disabled unless the benchmark is accepted or an authorized exception is recorded | `tests/integration/test_admin_api.py::test_auto_finalization_needs_an_accepted_benchmark_of_these_models` | proven; recording an exception is planned for Phase 6 |
+| Gold-set benchmark accepted (MAE ≤ 5.0, within-5 ≥ 80%, Spearman ≥ 0.80, agreed-but-wrong ≤ 10%, injection catch 100%) | TC-29 report; an accepted `benchmark_runs` row | waits for the gateway and the gold set |
+| Auto-finalization stays disabled unless the benchmark is accepted or an authorized exception is recorded | `tests/integration/test_admin_api.py::test_auto_finalization_needs_an_accepted_benchmark_of_these_models`, `tests/integration/test_benchmarks_api.py` | proven |
 | No open critical or high security defect | Phase 8 security report in `docs/evidence/security/` | planned |
 | Every finalization has a complete audit trail | `tests/integration/test_worker.py::test_the_audit_chain_tells_the_whole_story`, `tests/integration/test_audit_check.py::test_a_finished_job_without_its_audit_event_is_reported`; judge finalization: `tests/integration/test_reviews_api.py::test_tc25_without_its_log_entry_there_is_no_decision` | proven |
