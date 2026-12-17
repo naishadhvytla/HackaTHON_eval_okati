@@ -80,11 +80,11 @@ Each requirement in the SRS (`docs/source/SRS.pdf`), and each build invariant, i
 | NFR-03 | Availability: 99% target; provider outage falls back to review | `evaluation/retry.py`, `worker/` | `tests/unit/evaluation/test_retry.py::test_tc16_*`, `test_orchestrator.py::test_one_evaluator_failing_after_all_attempts_routes_to_review`; runbook in Phase 8 | 2, 3, 8 | partial |
 | NFR-04 | Reliability: no duplicates on retry or repeat trigger; partial failures recover | `worker/`, `db/` | `tests/integration/test_worker.py::test_tc08_*`, `::test_a_crashed_workers_job_is_recovered`, `::test_a_job_whose_worker_keeps_stopping_goes_to_review_unsent`, `tests/integration/test_jobs.py` | 3 | proven |
 | NFR-05 | Security: SEC-01 to SEC-13 and the OWASP Top 10 | all | `security-reviewer` pass, `pip-audit`, `npm audit`, `/ecc:security-scan` | 8 | planned |
-| NFR-06 | Privacy: minimal data; no identifiers to AI providers; users informed | `guard/`, `db/evidence.py`, `db/retention.py`, `frontend/` consent notice | `tests/unit/guard/test_redaction.py`, `tests/integration/test_preparation.py::test_nothing_that_names_the_team_is_sent`, `tests/integration/test_retention.py`; the notice in Phase 5 | 2, 4, 5 | partial |
+| NFR-06 | Privacy: minimal data; no identifiers to AI providers; users informed | `guard/`, `db/evidence.py`, `db/retention.py`, `frontend/` consent notice | `tests/unit/guard/test_redaction.py`, `tests/integration/test_preparation.py::test_nothing_that_names_the_team_is_sent`, `tests/integration/test_retention.py`; the notice: `frontend/e2e/whole-way.spec.ts` | 2, 4, 5 | proven |
 | NFR-07 | Maintainability: common evaluator adapter; models changed by configuration | `evaluation/adapters.py` | `tests/unit/evaluation/test_adapters.py`, `tests/unit/evaluation/test_gateway.py::test_each_evaluator_gets_its_own_client_and_model` | 2 | proven |
-| NFR-08 | Usability: core tasks with on-screen guidance and inline validation | `frontend/` | TC-30 usability session | 5, 8 | planned |
-| NFR-09 | Accessibility: WCAG 2.2 AA; keyboard; contrast; no meaning by colour alone | `frontend/` | Playwright with axe checks; `a11y-architect` review | 5 | planned |
-| NFR-10 | Compatibility: the latest two versions of Chrome, Edge, Firefox and Safari; responsive | `frontend/` | Playwright projects for Chromium, Firefox and WebKit | 5 | planned |
+| NFR-08 | Usability: core tasks with on-screen guidance and inline validation | `frontend/` | TC-30 usability session; mistakes at their field: `frontend/src/app/(app)/projects/[id]/project-form.test.tsx` | 5, 8 | partial, the session is in Phase 8 |
+| NFR-09 | Accessibility: WCAG 2.2 AA; keyboard; contrast; no meaning by colour alone | `frontend/` | `frontend/e2e/*.spec.ts` (axe on every page, keyboard), `frontend/src/components/focus-keeper.test.tsx`, `a11y-architect` review (phase-5.review.md) | 5 | proven, not yet tried by a person who uses a screen reader |
+| NFR-10 | Compatibility: the latest two versions of Chrome, Edge, Firefox and Safari; responsive | `frontend/` | `frontend/e2e/*.spec.ts` in Edge (Chromium), also at 360 pixels | 5 | partial: Firefox and Safari need test browsers |
 | NFR-11 | Auditability: each final score traces to the package hash, rubric version, model IDs and prompt version | `db/`, `audit/` | `tests/integration/test_worker.py::test_an_agreeing_pair_is_finalized_and_fully_traceable`, `::test_the_audit_chain_tells_the_whole_story` | 3 | proven |
 | NFR-12 | Data integrity: keys, unique constraints, transactional finalization, file hashes | `db/`, `intake/` | `tests/integration/test_schema_rules.py` (keys, shapes, migration equals models), `tests/integration/test_worker.py::test_tc25_*`, `tests/unit/intake/test_gather.py::test_a_file_that_is_not_the_one_uploaded_is_not_used` | 3, 4 | proven |
 
@@ -136,7 +136,7 @@ Each requirement in the SRS (`docs/source/SRS.pdf`), and each build invariant, i
 | TC-24 | Student opens results before release, or another team's results | Not visible | FR-16 | `tests/integration/test_results_api.py::test_tc24_*`, `tests/integration/test_rls.py::test_teams_never_read_the_result_tables` | 4 | proven |
 | TC-25 | Audit write fails during finalization | Finalization fails and rolls back | FR-18 | `tests/integration/test_worker.py::test_tc25_if_the_audit_write_fails_no_result_is_stored`, `tests/integration/test_audit_store.py::test_tc25_a_failed_audit_append_rolls_back_the_action` | 3 | proven |
 | TC-26 | Audit row changed directly in the database | Chain check reports tampering | FR-18 | `tests/integration/test_audit_store.py::test_tc26_a_row_changed_by_a_superuser_is_detected`, `tests/integration/test_audit_check.py::test_tc26_the_first_changed_row_is_named`, `::test_an_anchor_exposes_a_deleted_end_of_the_log`; `tests/integration/test_admin_api.py::test_tc26_*` | 3 | proven |
-| TC-27 | Frontend build scanned for secret key patterns | None found | SEC-05 | `frontend/tests/bundle-secrets.test.ts` | 5 | planned |
+| TC-27 | Frontend build scanned for secret key patterns | None found | SEC-05 | `frontend/e2e/anybody.spec.ts::TC-27` | 5 | proven |
 | TC-28 | Random spot-check sample of auto-finalized results | Selected at random and logged | FR-13 | `tests/integration/test_spot_check_draw.py::test_tc28_a_share_of_the_auto_finalized_jobs_is_drawn_and_logged` | 3 | proven |
 | TC-29 | Gold-set benchmark run | Five targets plus invalid rate, bias and cost reported | Gold-set rule | `scripts/gold_benchmark.py` run, report in `docs/evidence/benchmark/` | 6 | planned |
 | TC-30 | Representative users complete core tasks | Tasks done; issues logged | NFR-08 | Usability session notes in `docs/evidence/usability/` | 8 | planned |
@@ -165,24 +165,24 @@ Each requirement in the SRS (`docs/source/SRS.pdf`), and each build invariant, i
 
 | UC | Use case | Actor | API (phase 4) | Screen (phase 5) | Status |
 |---|---|---|---|---|---|
-| UC-01 | Register and log in | All | `auth/`, `api/accounts.py` | Login, registration | API done |
-| UC-02 | Browse hackathons | Student | `api/hackathons.py` | Student hackathon list | API done |
-| UC-03 | Submit project and documents | Student | `api/submissions.py`, `api/teams.py` | Submission form with upload and consent notice | API done |
-| UC-04 | View status, score and feedback | Student | `api/results.py` | Student dashboard | API done |
-| UC-05 | Create and manage a hackathon | Organizer | `api/hackathons.py` | Organizer hackathons | API done |
-| UC-06 | Define and approve a rubric | Organizer | `api/rubrics.py` | Rubric builder | API done |
-| UC-07 | Manage submissions and start evaluation | Organizer | `api/evaluations.py` | Submission monitor | API done |
+| UC-01 | Register and log in | All | `auth/`, `api/accounts.py` | Login, registration | proven with a stand-in for Supabase |
+| UC-02 | Browse hackathons | Student | `api/hackathons.py` | Student hackathon list | proven |
+| UC-03 | Submit project and documents | Student | `api/submissions.py`, `api/teams.py` | Submission form with upload and consent notice | proven |
+| UC-04 | View status, score and feedback | Student | `api/results.py` | Student dashboard | proven |
+| UC-05 | Create and manage a hackathon | Organizer | `api/hackathons.py` | Organizer hackathons | proven |
+| UC-06 | Define and approve a rubric | Organizer | `api/rubrics.py` | Rubric builder | proven |
+| UC-07 | Manage submissions and start evaluation | Organizer | `api/evaluations.py` | Submission monitor | proven |
 | UC-08 | Monitor progress and view reports | Organizer | `reports/` | Reports and CSV | planned |
-| UC-09 | Review a flagged evaluation | Judge | `api/reviews.py` | Judge queue | API done |
-| UC-10 | Compare AI evaluations and evidence | Judge | `api/reviews.py` | Side-by-side comparison | API done |
-| UC-11 | Finalize a score with a justification | Judge | `review/decisions.py` | Justification form | API done |
-| UC-12 | Manage users and roles | Administrator | `api/accounts.py` | Admin users | API done |
-| UC-13 | Manage configuration | Administrator | `api/admin.py`, `db/configuration.py` | Admin configuration | API done |
-| UC-14 | Monitor audit records | Administrator | `scripts/audit_check.py`, `api/admin.py` | Audit viewer and chain check | API done |
+| UC-09 | Review a flagged evaluation | Judge | `api/reviews.py` | Judge queue | proven |
+| UC-10 | Compare AI evaluations and evidence | Judge | `api/reviews.py` | Side-by-side comparison | proven |
+| UC-11 | Finalize a score with a justification | Judge | `review/decisions.py` | Justification form | proven |
+| UC-12 | Manage users and roles | Administrator | `api/accounts.py` | Admin users | proven |
+| UC-13 | Manage configuration | Administrator | `api/admin.py`, `db/configuration.py` | Admin configuration | proven |
+| UC-14 | Monitor audit records | Administrator | `scripts/audit_check.py`, `api/admin.py` | Audit viewer and chain check | proven |
 | UC-15 | Run the dual AI evaluation | System | `worker/`, `evaluation/` | none (status only) | proven with scripted evaluators (a live run needs the gateway key) |
 | UC-16 | Verify and route results | System | `verification/`, `evaluation/routing.py` | none (status only) | proven |
-| UC-17 | Release results | Organizer | `api/results.py` | Release action | API done |
-| UC-18 | Correct a finalized score | Organizer or Administrator | `review/release.py` | Correction form | API done |
+| UC-17 | Release results | Organizer | `api/results.py` | Release action | proven |
+| UC-18 | Correct a finalized score | Organizer or Administrator | `review/release.py` | Correction form | proven |
 
 ## System acceptance (SRS 13.3)
 
@@ -190,7 +190,7 @@ Each requirement in the SRS (`docs/source/SRS.pdf`), and each build invariant, i
 |---|---|---|
 | All FR acceptance criteria met | The FR table above is all `proven` | planned |
 | Verification-threshold, output-validation and injection tests pass | TC-09 to TC-20 `proven` | proven |
-| Every role-permission test passes | TC-01, TC-02, TC-21, TC-24 `proven` | proven for the API; the pages in Phase 5 |
+| Every role-permission test passes | TC-01, TC-02, TC-21, TC-24 `proven` | proven, also for the pages: `frontend/e2e/administrator.spec.ts` |
 | Gold-set benchmark accepted (MAE ≤ 5.0, within-5 ≥ 80%, Spearman ≥ 0.80, agreed-but-wrong ≤ 10%, injection catch 100%) | TC-29 report; an accepted `benchmark_runs` row | planned |
 | Auto-finalization stays disabled unless the benchmark is accepted or an authorized exception is recorded | `tests/integration/test_admin_api.py::test_auto_finalization_needs_an_accepted_benchmark_of_these_models` | proven; recording an exception is planned for Phase 6 |
 | No open critical or high security defect | Phase 8 security report in `docs/evidence/security/` | planned |

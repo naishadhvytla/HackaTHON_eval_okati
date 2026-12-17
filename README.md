@@ -5,7 +5,7 @@ Dual Lens scores each hackathon submission with **two independent LLM evaluators
 - A result is auto-finalized only when both outputs are valid, nothing is flagged, no single criterion differs too much, and the two totals are within **5.00 marks** of each other.
 - Every other case goes to a human judge.
 
-**Status:** Phase 3 complete (database, worker and audit log). See [`docs/PLAN.md`](docs/PLAN.md).
+**Status:** Phase 5 complete (everything but the benchmark, the reports and the hosting). See [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Prerequisites (Windows)
 
@@ -56,7 +56,8 @@ In a second terminal:
 cd frontend; npm run demo
 ```
 
-Then open http://localhost:3000 and sign in with one of the accounts that the first terminal shows. The title of a project chooses what happens to it: `D=5.00`, `D=5.01`, `timeout`, `invalid` or `injection`.
+Then open http://localhost:3000 and sign in with one of the accounts that the first terminal shows. The browser tests do the same by themselves, on other ports and in Microsoft Edge: `cd frontend; npm run e2e`.
+ The title of a project chooses what happens to it: `D=5.00`, `D=5.01`, `timeout`, `invalid` or `injection`.
 
 ## Database and worker
 
