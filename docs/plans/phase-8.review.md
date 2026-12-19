@@ -25,4 +25,4 @@ can show was seen to fail before it was fixed. The security pass has its own rep
 - **The API receives the gateway key in production**, because the settings check requires it. Separating that would change the start-up rules.
 - **Images and tools are named by version, not by digest.** Dependabot proposes updates weekly.
 - **The browser tests are not part of the GitHub checks yet.** They need Edge and the whole local system; they are run before a release.
-- **The images were not built.** Their base images need the owner's permission to download.
+- **The operating-system packages in the base images were not scanned.** The images were built and tried after the checkpoint, with the owner's permission: [`docs/evidence/containers/report.md`](../evidence/containers/report.md).

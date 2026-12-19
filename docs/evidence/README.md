@@ -7,6 +7,7 @@ What was shown, and where. Each requirement's own test is named in [`TRACEABILIT
 | [`demo_run/recorded/report.md`](demo_run/recorded/report.md) | The nine demo projects end where the rules say, from recorded evaluator answers |
 | [`speed/report.md`](speed/report.md) | Pages and jobs with a hackathon of 300 projects (NFR-01) |
 | [`security/report.md`](security/report.md) | The security pass: requirements, scans and findings (NFR-05) |
+| [`containers/report.md`](containers/report.md) | The images build, and the whole system runs from them (DEC-132) |
 | [`usability/session-form.md`](usability/session-form.md) | The form for the usability session (TC-30); the session itself needs participants |
 | [`../plans/`](../plans/) | For each phase: its plan, its reviews (`*.review.md`) and its test evidence (`*.tdd.md`) |
 

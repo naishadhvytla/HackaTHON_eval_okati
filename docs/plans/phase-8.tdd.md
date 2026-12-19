@@ -6,7 +6,7 @@
 |---|---|---|
 | 8.1 | Daily clean-up: text that is due, unknown files, the audit anchor | `tests/integration/test_daily.py`, `tests/unit/intake/test_storage.py` (listing both storages), `tests/unit/test_worker_entry.py` |
 | 8.2 | Speed with 300 projects | [`docs/evidence/speed/report.md`](../evidence/speed/report.md), `tests/unit/test_measure_speed.py` |
-| 8.3 | Images, compose, Render and Vercel settings, the login script | `tests/integration/test_create_login.py`; `docker compose config` for both setups; the website built and started as standalone output |
+| 8.3 | Images, compose, Render and Vercel settings, the login script | `tests/integration/test_create_login.py`; both images built and the whole system run from them: [`docs/evidence/containers/report.md`](../evidence/containers/report.md) |
 | 8.4 | GitHub checks | `.github/workflows/checks.yml`; they run once the owner pushes |
 | 8.5 | Security pass | [`docs/evidence/security/report.md`](../evidence/security/report.md) |
 | 8.6 | Guides, runbook, architecture, API reference, demo, usability form | `tests/api/test_openapi_export.py` keeps `docs/API.md` up to date |
@@ -26,7 +26,7 @@
 
 ## Not tried yet
 
-- Building and running the images: their base images need the owner's permission to download.
+- An evaluation inside the containers, which needs the real gateway.
 - Render, Vercel, Supabase, the real gateway and the real GitHub.
 - The GitHub checks themselves, until the owner pushes.
 - The usability session (TC-30): it needs two or three people.

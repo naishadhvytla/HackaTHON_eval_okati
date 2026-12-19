@@ -63,4 +63,5 @@ components checked by the scans above.
 - Render: secrets typed in the dashboard inside groups, Docker for the daily job, its proxy
   addresses, how long it keeps logs.
 - The real AI gateway and its data terms (SEC-13).
-- The base images, which are not built yet (their download needs the owner's permission).
+- The operating-system packages in the base images. The images themselves were built and tried:
+  no secret inside, no root user ([`containers/report.md`](../containers/report.md)).
