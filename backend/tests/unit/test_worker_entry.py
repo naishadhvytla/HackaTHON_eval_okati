@@ -16,7 +16,7 @@ from app.config import ConfigurationError, Settings
 from app.db.engine import build_engine, describe_error, is_outage
 from app.intake.storage import LocalStorage
 from app.notifications.mail import ConsoleMailer
-from scripts import audit_check
+from scripts import audit_check, daily
 from worker import __main__ as entry
 from worker.runner import WorkerConfig
 
@@ -109,7 +109,7 @@ def _broken() -> Settings:
     raise ConfigurationError(msg)
 
 
-@pytest.mark.parametrize("main", [entry.main, lambda: audit_check.main([])])
+@pytest.mark.parametrize("main", [entry.main, lambda: audit_check.main([]), lambda: daily.main([])])
 def test_bad_configuration_stops_the_start(
     main: Callable[[], int], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -254,3 +254,28 @@ def test_an_unreachable_database_is_not_reported_as_tampering(
 def test_a_malformed_anchor_is_refused(anchor: str) -> None:
     with pytest.raises(SystemExit):
         audit_check.main(["--anchor", anchor])
+
+
+@pytest.mark.parametrize(
+    ("outcome", "code", "printed"),
+    [
+        ((0, ["Audit chain OK.", "The audit log is empty."]), 0, "The audit log is empty."),
+        ((3, ["Audit chain OK.", "The stored files could not be listed."]), 3, "not be listed"),
+        (OSError("the database is down"), 3, "The daily clean-up stopped"),
+    ],
+)
+def test_the_daily_clean_up_reports_what_happened(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    outcome: tuple[int, list[str]] | Exception,
+    code: int,
+    printed: str,
+) -> None:
+    async def run(_: object) -> tuple[int, list[str]]:
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(daily, "_run", run)
+    assert daily.main(["--anchors", "anchors.txt"]) == code
+    assert printed in capsys.readouterr().out

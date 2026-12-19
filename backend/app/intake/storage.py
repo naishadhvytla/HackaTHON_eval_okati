@@ -22,6 +22,7 @@ import secrets
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Protocol
 from urllib.parse import quote, urlsplit
@@ -33,7 +34,10 @@ from app.config import ConfigurationError, Settings
 from app.intake.limits import MAX_FILE_BYTES
 
 _ID: Final = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
-_PATH: Final = re.compile(rf"submissions/{_ID}/{_ID}")  # the submission, then the file
+_TOP: Final = "submissions"
+_PATH: Final = re.compile(rf"{_TOP}/{_ID}/{_ID}")  # the submission, then the file
+_NAME: Final = re.compile(_ID)
+_PAGE: Final = 1000
 _BUCKET: Final = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
 _CODE: Final = re.compile(r"[A-Za-z]{1,60}")
 _OK: Final = 200
@@ -44,6 +48,14 @@ logger = logging.getLogger("dual_lens.storage")
 
 class StorageError(Exception):
     """The storage cannot be used right now."""
+
+
+@dataclass(frozen=True, slots=True)
+class StoredFile:
+    """A file in the storage, and since when. None if the storage did not say so clearly."""
+
+    path: str
+    created_at: datetime | None
 
 
 class FileReader(Protocol):
@@ -61,6 +73,9 @@ class FileStorage(FileReader, Protocol):
 
     async def signed_url(self, path: str, *, name: str, seconds: int) -> str:
         """A link that downloads this one file under this name, for this long."""
+
+    async def stored_files(self) -> list[StoredFile]:
+        """Every file that this program could have written, for the daily clean-up."""
 
     async def aclose(self) -> None: ...
 
@@ -120,8 +135,22 @@ class LocalStorage:
         """Relative to the API, which serves these files itself."""
         return f"/files/{self.links.make(_checked(path), name, time.time() + seconds)}"
 
+    async def stored_files(self) -> list[StoredFile]:
+        return await asyncio.to_thread(self._stored_files)
+
     async def aclose(self) -> None:
         return None
+
+    def _stored_files(self) -> list[StoredFile]:
+        if not self.root.is_dir():
+            raise StorageError
+        found = []
+        for target in self.root.glob(f"{_TOP}/*/*"):
+            path = target.relative_to(self.root).as_posix()
+            if _PATH.fullmatch(path) and target.is_file():
+                made = datetime.fromtimestamp(target.stat().st_mtime, UTC)
+                found.append(StoredFile(path, made))
+        return found
 
     def _read(self, target: Path) -> bytes | None:
         try:
@@ -173,8 +202,36 @@ class SupabaseStorage:
         base = str(self.client.base_url).rstrip("/")
         return f"{base}{link}&download={quote(name, safe='')}"
 
+    async def stored_files(self) -> list[StoredFile]:
+        """Two levels: the folders of the submissions, then their files."""
+        found = []
+        for folder in await self._list(_TOP):
+            if _NAME.fullmatch(folder.get("name", "")):
+                prefix = f"{_TOP}/{folder['name']}"
+                found += [
+                    StoredFile(f"{prefix}/{entry['name']}", _time(entry.get("created_at")))
+                    for entry in await self._list(prefix)
+                    if _PATH.fullmatch(f"{prefix}/{entry.get('name', '')}")
+                ]
+        return found
+
     async def aclose(self) -> None:
         await self.client.aclose()
+
+    async def _list(self, prefix: str) -> list[dict[str, Any]]:
+        """One level, page by page. Folders and files alike have a name."""
+        entries: list[dict[str, Any]] = []
+        while True:
+            body = {
+                "prefix": prefix,
+                "limit": _PAGE,
+                "offset": len(entries),
+                "sortBy": {"column": "name", "order": "asc"},
+            }
+            page = _entries(await self._do("POST", f"object/list/{self.bucket}", json=body))
+            entries += page
+            if len(page) < _PAGE:
+                return entries
 
     async def _do(self, method: str, target: str, **options: Any) -> bytes:
         status, body = await self._ask(method, target, **options)
@@ -202,6 +259,29 @@ def _json(body: bytes) -> dict[str, Any]:
     except ValueError:
         return {}
     return answer if isinstance(answer, dict) else {}
+
+
+def _entries(body: bytes) -> list[dict[str, Any]]:
+    try:
+        answer = json.loads(body)
+    except ValueError:
+        raise StorageError from None
+    if not isinstance(answer, list) or not all(
+        isinstance(one, dict) and isinstance(one.get("name"), str) for one in answer
+    ):
+        raise StorageError
+    return answer
+
+
+def _time(value: object) -> datetime | None:
+    """Only a time with its zone counts: a wrong guess could delete a file too early."""
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
 
 
 def _code(body: bytes) -> str:

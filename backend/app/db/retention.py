@@ -89,3 +89,11 @@ async def delete_raw_text(
         entity_id=str(submission_id),
         details={"packages": packages.rowcount, "files": files.rowcount},
     )
+
+
+async def known_files(connection: AsyncConnection) -> set[str]:
+    """Every stored file that a submission names. Any other file in the storage is left over."""
+    paths = await connection.scalars(
+        select(submission_files.c.storage_path).where(submission_files.c.storage_path.is_not(None))
+    )
+    return {path for path in paths if path is not None}

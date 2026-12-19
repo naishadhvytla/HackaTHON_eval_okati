@@ -2,6 +2,7 @@
 
 import json
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -284,3 +285,108 @@ def test_a_wrong_storage_setting_stops_the_start(values: dict[str, Any], name: s
     with pytest.raises(ConfigurationError, match=name) as caught:
         open_storage(settings(**values))
     assert "eyJ" not in str(caught.value)
+
+
+# ---------------------------------------------------------------- listing, for the daily clean-up
+SUBMISSION = "0f8fad5b-d9cb-469f-a165-70867728950e"
+FILE = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+OTHER = "16fd2706-8baf-433b-82eb-8c7fada847da"
+
+
+async def test_every_stored_file_is_listed_with_its_age(tmp_path: Path) -> None:
+    storage = LocalStorage(tmp_path)
+    await storage.save(PATH, b"x")
+    await storage.save(f"submissions/{SUBMISSION}/{OTHER}", b"y")
+    (tmp_path / "submissions" / "notes.txt").write_text("not ours")
+    (tmp_path / "elsewhere.txt").write_text("not ours either")
+    (tmp_path / "submissions" / SUBMISSION / FILE.replace("7c9e", "aaaa")).mkdir()
+    found = await storage.stored_files()
+    assert sorted(one.path for one in found) == sorted([PATH, f"submissions/{SUBMISSION}/{OTHER}"])
+    assert all(one.created_at is not None and one.created_at.tzinfo is not None for one in found)
+
+
+async def test_an_empty_folder_has_no_files(tmp_path: Path) -> None:
+    assert await LocalStorage(tmp_path).stored_files() == []
+
+
+async def test_a_missing_folder_cannot_be_listed(tmp_path: Path) -> None:
+    with pytest.raises(StorageError):
+        await LocalStorage(tmp_path / "gone").stored_files()
+
+
+class Listing:
+    """Answers lists like the storage service: one level at a time, in pages."""
+
+    def __init__(self, folders: dict[str, list[dict[str, Any]]], status: int = 200) -> None:
+        self.folders = folders
+        self.status = status
+        self.asked: list[dict[str, Any]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        self.asked.append(body | {"url": str(request.url), "method": request.method})
+        entries = self.folders.get(body["prefix"], [])
+        page = entries[body["offset"] : body["offset"] + body["limit"]]
+        return httpx.Response(self.status, json=page if self.status == 200 else {"code": "x"})
+
+
+def listed(fake: Listing) -> SupabaseStorage:
+    return supabase_storage(URL, SecretStr(KEY), "submissions", transport=httpx.MockTransport(fake))
+
+
+async def test_supabase_lists_the_files_of_every_submission() -> None:
+    fake = Listing(
+        {
+            "submissions": [{"name": SUBMISSION, "id": None}, {"name": "strange", "id": None}],
+            f"submissions/{SUBMISSION}": [
+                {"name": FILE, "id": "1", "created_at": "2026-01-02T03:04:05.000Z"},
+                {"name": OTHER, "id": "2"},  # without a time
+                {"name": "notes.txt", "id": "3", "created_at": "2026-01-02T03:04:05Z"},
+            ],
+        }
+    )
+    found = {one.path: one.created_at for one in await listed(fake).stored_files()}
+    assert set(found) == {PATH, f"submissions/{SUBMISSION}/{OTHER}"}
+    assert found[PATH] == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    assert found[f"submissions/{SUBMISSION}/{OTHER}"] is None
+    first = fake.asked[0]
+    assert (first["method"], first["url"]) == ("POST", f"{URL}/storage/v1/object/list/submissions")
+    assert [one["prefix"] for one in fake.asked] == ["submissions", f"submissions/{SUBMISSION}"]
+
+
+async def test_supabase_is_asked_page_by_page() -> None:
+    many = [{"name": f"not-a-submission-{index}", "id": None} for index in range(2500)]
+    fake = Listing({"submissions": many})
+    assert await listed(fake).stored_files() == []
+    pages = [one["offset"] for one in fake.asked if one["prefix"] == "submissions"]
+    assert pages == [0, 1000, 2000]
+
+
+@pytest.mark.parametrize("created_at", ["yesterday", 5, "2026-01-02T03:04:05"])
+async def test_a_time_that_cannot_be_read_is_unknown(created_at: object) -> None:
+    fake = Listing(
+        {
+            "submissions": [{"name": SUBMISSION, "id": None}],
+            f"submissions/{SUBMISSION}": [{"name": FILE, "id": "1", "created_at": created_at}],
+        }
+    )
+    [found] = await listed(fake).stored_files()
+    assert found.created_at is None
+
+
+@pytest.mark.parametrize("answer", [{"not": "a list"}, ["not an entry"], [{"id": None}]])
+async def test_a_strange_listing_is_a_problem(answer: object) -> None:
+    storage, _ = supabase(httpx.Response(200, json=answer))
+    with pytest.raises(StorageError):
+        await storage.stored_files()
+
+
+async def test_a_listing_that_is_no_json_is_a_problem() -> None:
+    storage, _ = supabase(httpx.Response(200, content=b"no json"))
+    with pytest.raises(StorageError):
+        await storage.stored_files()
+
+
+async def test_a_listing_that_fails_is_a_problem() -> None:
+    with pytest.raises(StorageError):
+        await listed(Listing({}, status=400)).stored_files()

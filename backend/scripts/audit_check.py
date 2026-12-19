@@ -27,7 +27,7 @@ from app.db.models import audit_logs
 type Anchor = tuple[int, str]
 
 
-async def _problem(connection: AsyncConnection, anchor: Anchor | None) -> str | None:
+async def audit_problem(connection: AsyncConnection, anchor: Anchor | None) -> str | None:
     report = await verify_stored_chain(connection)
     if not report.ok:
         return f"AUDIT CHAIN BROKEN at row {report.first_bad_sequence}: {report.problem}."
@@ -46,7 +46,7 @@ async def check(engine: AsyncEngine, anchor: Anchor | None = None) -> tuple[int,
     """Return the exit code and one line for the administrator."""
     try:
         async with engine.connect() as connection:
-            problem = await _problem(connection, anchor)
+            problem = await audit_problem(connection, anchor)
             head = await last_row(connection)
     finally:
         await engine.dispose()
@@ -60,7 +60,7 @@ async def check(engine: AsyncEngine, anchor: Anchor | None = None) -> tuple[int,
     )
 
 
-def _anchor(value: str) -> Anchor:
+def parse_anchor(value: str) -> Anchor:
     match = re.fullmatch(r"([0-9]+):([0-9a-f]{64})", value)
     if match is None:
         msg = "an anchor looks like 120:<64 hexadecimal characters>"
@@ -70,7 +70,7 @@ def _anchor(value: str) -> Anchor:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check the stored audit log.")
-    parser.add_argument("--anchor", type=_anchor, help="an anchor printed by an earlier check")
+    parser.add_argument("--anchor", type=parse_anchor, help="an anchor printed by an earlier check")
     anchor: Anchor | None = parser.parse_args(arguments).anchor
     try:
         engine = build_engine(config.load_settings())
