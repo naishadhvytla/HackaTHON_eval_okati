@@ -1,0 +1,113 @@
+# Automatic checks on every push and pull request. They start to work once the repository is on
+# GitHub. Actions are pinned to full commit SHAs (read from their release pages on 19 Dec 2026);
+# Dependabot (.github/dependabot.yml) proposes updates.
+#
+# The browser tests (frontend/e2e) are not run here yet: they need Edge and the whole local stack.
+# Run them before a release: cd frontend; npx playwright test
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dual_lens
+          # Only for this throwaway database, which exists for one run.
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}
+          POSTGRES_DB: dual_lens
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U dual_lens -d dual_lens"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      POSTGRES_PASSWORD: ci-${{ github.run_id }}
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Lint and format
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Types (strict)
+        run: uv run mypy
+      - name: Tests, with the database
+        run: uv run pytest -m "integration or not integration" --cov -q
+      - name: 100% on the scoring core
+        run: uv run coverage report --include="app/verification/*,app/evaluation/routing.py,app/domain/*" --fail-under=100
+      - name: Known vulnerabilities in the packages
+        run: |
+          uv export --frozen --no-dev --format requirements-txt > "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit --disable-pip --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - name: The API types match the API
+        run: npm run api:check
+      - run: npm run test:coverage
+      - run: npm run build
+      - name: Known vulnerabilities in the packages
+        run: npm audit --audit-level=high
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the whole history, not only the last commit
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  dependencies:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
