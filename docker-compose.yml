@@ -11,16 +11,42 @@
 # them it refuses to start.
 name: dual-lens
 
+# Each service gets only the settings it needs, never the whole .env: the API and the worker
+# never see the owner's password (DEC-63). Empty values count as not set.
+x-settings: &settings
+  APP_ENV: ${APP_ENV:-}
+  EVALUATOR_MODE: ${EVALUATOR_MODE:-}
+  EVALUATOR_A_MODEL: ${EVALUATOR_A_MODEL:-}
+  EVALUATOR_A_PROVIDER: ${EVALUATOR_A_PROVIDER:-}
+  EVALUATOR_B_MODEL: ${EVALUATOR_B_MODEL:-}
+  EVALUATOR_B_PROVIDER: ${EVALUATOR_B_PROVIDER:-}
+  ADVISOR_MODEL: ${ADVISOR_MODEL:-}
+  ADVISOR_ENABLED: ${ADVISOR_ENABLED:-}
+  MODEL_PRICES_JSON: ${MODEL_PRICES_JSON:-}
+  LLM_BASE_URL: ${LLM_BASE_URL:-}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  AUTO_FINALIZATION_ENABLED: ${AUTO_FINALIZATION_ENABLED:-}
+  CRITERION_GAP_LIMIT: ${CRITERION_GAP_LIMIT:-}
+  SPOT_CHECK_SHARE: ${SPOT_CHECK_SHARE:-}
+  MAX_PACKAGE_CHARS: ${MAX_PACKAGE_CHARS:-}
+  SUPABASE_URL: ${SUPABASE_URL:-}
+  SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
+  SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:-}
+  SUPABASE_STORAGE_BUCKET: ${SUPABASE_STORAGE_BUCKET:-}
+  SIGNED_URL_TTL_SECONDS: ${SIGNED_URL_TTL_SECONDS:-}
+  TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+  CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+  EMAIL_BACKEND: ${EMAIL_BACKEND:-}
+  # Inside this network the database is called "db". The application uses its limited login.
+  DATABASE_URL: postgresql+asyncpg://${APP_DB_LOGIN:-dual_lens_login}:${APP_DB_PASSWORD:-}@db:5432/${POSTGRES_DB:-dual_lens}
+  STORAGE_DIR: /data/files
+  API_HOST: 0.0.0.0
+  PORT: "8000"
+
 x-backend: &backend
   build: ./backend
   image: dual-lens-backend
-  env_file: .env
-  environment:
-    # Inside this network the database is called "db". The application uses its limited login.
-    DATABASE_URL: postgresql+asyncpg://${APP_DB_LOGIN:-dual_lens_login}:${APP_DB_PASSWORD:-}@db:5432/${POSTGRES_DB:-dual_lens}
-    STORAGE_DIR: /data/files
-    API_HOST: 0.0.0.0
-    PORT: "8000"
+  environment: *settings
   volumes:
     - files:/data/files
   restart: unless-stopped
@@ -71,6 +97,18 @@ services:
 
   worker:
     <<: *backend
+    environment:
+      <<: *settings
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-}
+      LLM_MAX_ATTEMPTS: ${LLM_MAX_ATTEMPTS:-}
+      MAX_CONCURRENT_EVALUATIONS: ${MAX_CONCURRENT_EVALUATIONS:-}
+      STRUCTURED_OUTPUT_MODE: ${STRUCTURED_OUTPUT_MODE:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     command: ["python", "-m", "worker"]
     healthcheck:
       disable: true

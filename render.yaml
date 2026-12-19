@@ -46,8 +46,14 @@ envVarGroups:
         sync: false
       - key: CORS_ALLOWED_ORIGINS
         sync: false
+      # The addresses of Render's own proxy, from Render's documentation. Without them every caller
+      # looks like one address, and the limits on sign-in are shared by everybody. Never "*".
       - key: TRUSTED_PROXIES
         sync: false
+
+  # Only the worker sends mail and reads GitHub.
+  - name: dual-lens-worker-only
+    envVars:
       - key: GITHUB_TOKEN
         sync: false
       - key: SMTP_HOST
@@ -81,6 +87,7 @@ services:
     autoDeployTrigger: "off"
     envVars:
       - fromGroup: dual-lens-backend
+      - fromGroup: dual-lens-worker-only
 
   # Once a day at 03:00 UTC. A cron job has no disk of its own, so the audit anchor is printed to
   # the log, which Render keeps outside the database. Check before the first deploy that Render

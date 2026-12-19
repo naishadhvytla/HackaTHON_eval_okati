@@ -140,4 +140,9 @@ docs/       plan, traceability, decisions, ADRs, source documents
 - [`docs/TRACEABILITY.md`](docs/TRACEABILITY.md): requirement, module and test for each item
 - [`docs/DECISIONS.md`](docs/DECISIONS.md): source conflicts and design choices
 - [`docs/adr/`](docs/adr/README.md): architecture decision records
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): the parts and how a score comes about
+- [`docs/RUNBOOK.md`](docs/RUNBOOK.md): running it, and what to do when something goes wrong
+- [`docs/API.md`](docs/API.md): every operation of the API
+- [`docs/guides/organizers.md`](docs/guides/organizers.md) and [`docs/guides/judges.md`](docs/guides/judges.md): for the people who use it
+- [`docs/DEMO.md`](docs/DEMO.md): a 10-minute demo
 - [`CLAUDE.md`](CLAUDE.md): rules for the AI-assisted build
