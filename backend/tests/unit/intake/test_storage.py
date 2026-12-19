@@ -298,6 +298,7 @@ async def test_every_stored_file_is_listed_with_its_age(tmp_path: Path) -> None:
     await storage.save(PATH, b"x")
     await storage.save(f"submissions/{SUBMISSION}/{OTHER}", b"y")
     (tmp_path / "submissions" / "notes.txt").write_text("not ours")
+    (tmp_path / "submissions" / SUBMISSION / "notes.txt").write_text("not ours either")
     (tmp_path / "elsewhere.txt").write_text("not ours either")
     (tmp_path / "submissions" / SUBMISSION / FILE.replace("7c9e", "aaaa")).mkdir()
     found = await storage.stored_files()

@@ -16,11 +16,11 @@ The approved full-build plan, with its slices, risks and the answers to the Phas
 | 1 | Pure verification engine: models, seven gates, scoring, decision, routing; 100% branch coverage | CU-3 | CP1: Sun 13 Dec (done) | complete |
 | 2 | Package format and hash, prompts, settings, adapters, retry loop, orchestrator, injection layers, gateway probe | CU-3 | CP2: Mon 14 Dec (done) | complete |
 | 3 | SQLAlchemy models and migrations, state machines, idempotency, worker, audit chain, budget cap, spot checks | Data and reliability | CP3: Tue 15 Dec (done) | complete |
-| 4 | Upload checks, extraction, guard, GitHub evidence, package builder, Supabase auth, API for all use cases | CU-1, CU-2, CU-4 | CP4: Tue 29 Dec | planned |
-| 5 | Next.js screens for four roles, accessibility, Playwright end-to-end tests | Product | CP5: Thu 31 Dec | planned |
-| 6 | Gold-set benchmark, reports and CSV, demo pack (recorded and live) | CU-5 | CP6: Tue 5 Jan | planned |
-| 7 | Extensions behind flags: quote verifier, risk gates, advisor brief, offline cross-critique | Beyond SRS core | CP7: Wed 6 Jan (buffer; first to cut) | planned |
-| 8 | Hardening, security pass, retention job, hosting config, documentation, demo script | Completion | FINAL: Thu 7 to Fri 8 Jan | planned |
+| 4 | Upload checks, extraction, guard, GitHub evidence, package builder, Supabase auth, API for all use cases | CU-1, CU-2, CU-4 | CP4: Thu 17 Dec (done) | complete |
+| 5 | Next.js screens for four roles, accessibility, Playwright end-to-end tests | Product | CP5: Thu 17 Dec (done) | complete |
+| 6 | Gold-set benchmark, reports and CSV, demo pack (recorded and live) | CU-5 | CP6: Thu 17 Dec (done) | complete |
+| 7 | Extensions behind flags: quote verifier, risk gates, advisor brief, offline cross-critique | Beyond SRS core | CP7: Sat 19 Dec (done) | complete |
+| 8 | Hardening, security pass, retention job, hosting config, documentation, demo script | Completion | FINAL: Sat 19 Dec (done) | complete |
 
 ## What you need to do, and when
 

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from app.db.engine import role_problem
 from scripts import create_login as create_login_script
 from scripts.create_login import LoginError, create_login
-from tests.support.worker import change
+from tests.support.worker import change, rows
 
 pytestmark = pytest.mark.integration
 NAME = "dual_lens_made_login"
@@ -51,10 +51,19 @@ async def test_running_it_again_only_changes_the_password(engine: AsyncEngine) -
 
 
 async def test_a_stronger_role_is_never_turned_into_the_login(engine: AsyncEngine) -> None:
-    owner = engine.url.username
-    assert owner is not None
-    with pytest.raises(LoginError, match="can do more than the application"):
-        await create_login(engine, owner, PASSWORD)
+    """A throwaway role with a right too many. Roles belong to the whole server: a mistake here
+    must never touch a real one, such as the owner.
+    """
+    strong = "dual_lens_too_strong"
+    await change(engine, f"DROP ROLE IF EXISTS {strong}")
+    await change(engine, f"CREATE ROLE {strong} CREATEDB")
+    try:
+        with pytest.raises(LoginError, match="can do more than the application"):
+            await create_login(engine, strong, PASSWORD)
+        [row] = await rows(engine, "SELECT rolcanlogin FROM pg_roles WHERE rolname = :n", n=strong)
+        assert row["rolcanlogin"] is False
+    finally:
+        await change(engine, f"DROP ROLE IF EXISTS {strong}")
 
 
 @pytest.mark.parametrize(

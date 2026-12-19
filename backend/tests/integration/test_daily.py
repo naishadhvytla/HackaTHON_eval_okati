@@ -112,7 +112,7 @@ async def test_a_file_that_nobody_knows_goes_after_a_day(
 ) -> None:
     _, known = await _with_file(engine, storage, "10 days")
     old = _orphan(storage, age_seconds=2 * DAY)
-    new = _orphan(storage, age_seconds=60)  # its upload may still be on its way
+    new = _orphan(storage, age_seconds=DAY - 3600)  # its upload may still be on its way
     code, report = await daily(app_engine, storage, None)
     assert code == 0, report
     assert (_exists(storage, known), _exists(storage, old), _exists(storage, new)) == (
