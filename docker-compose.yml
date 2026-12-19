@@ -1,7 +1,30 @@
-# Local development services. Needs Docker Desktop (DEC-26).
+# Local services. Needs Docker Desktop (DEC-26). Values come from .env in this folder (copy
+# .env.example first).
+#
+# Only the database, for development and the tests:
 #   docker compose up -d db
-# Values come from .env in this folder (copy .env.example first).
+#
+# The whole system on this computer, built from this folder (the "app" profile):
+#   docker compose --profile app up -d --build
+# "setup" creates the tables and the login of the application, then stops; it needs
+# APP_DB_PASSWORD in .env. The worker needs the gateway settings (EVALUATOR_MODE=live); without
+# them it refuses to start.
 name: dual-lens
+
+x-backend: &backend
+  build: ./backend
+  image: dual-lens-backend
+  env_file: .env
+  environment:
+    # Inside this network the database is called "db". The application uses its limited login.
+    DATABASE_URL: postgresql+asyncpg://${APP_DB_LOGIN:-dual_lens_login}:${APP_DB_PASSWORD:-}@db:5432/${POSTGRES_DB:-dual_lens}
+    STORAGE_DIR: /data/files
+    API_HOST: 0.0.0.0
+    PORT: "8000"
+  volumes:
+    - files:/data/files
+  restart: unless-stopped
+  profiles: [app]
 
 services:
   db:
@@ -22,5 +45,56 @@ services:
       timeout: 5s
       retries: 10
 
+  setup:
+    <<: *backend
+    # The owner of the database runs the migrations and makes the limited login (DEC-63).
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-dual_lens}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-dual_lens}
+      APP_DB_LOGIN: ${APP_DB_LOGIN:-dual_lens_login}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-}
+    command: ["sh", "-c", "alembic upgrade head && python -m scripts.create_login"]
+    volumes: []
+    restart: "no"
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    ports:
+      - "127.0.0.1:${PORT:-8000}:8000"
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "worker"]
+    healthcheck:
+      disable: true
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:-}
+    image: dual-lens-web
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+    profiles: [app]
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   db-data:
+  # Uploaded files, shared by the API and the worker. Production keeps them in Supabase Storage.
+  files:

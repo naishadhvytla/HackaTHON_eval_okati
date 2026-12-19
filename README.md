@@ -85,11 +85,13 @@ For a presentation, nine prepared projects can be there from the start: see [`de
    cd backend; uv run alembic upgrade head
    ```
 
-4. **Create a login for the application.** The migration creates the role `dual_lens_app`, which cannot change history. In production the worker refuses any stronger login. Run this SQL as the owner, then put that login in `DATABASE_URL` in `.env`:
+4. **Create a login for the application.** The migration creates the role `dual_lens_app`, which cannot change history. In production the worker refuses any stronger login. Put a password of at least 16 letters, digits, `-` or `_` into `APP_DB_PASSWORD` in `.env`, then run this as the owner (with the `DATABASE_URL` from step 3). It can run again to change the password.
 
-   ```sql
-   CREATE ROLE dual_lens_login LOGIN PASSWORD 'choose-one' IN ROLE dual_lens_app;
+   ```powershell
+   cd backend; uv run python -m scripts.create_login
    ```
+
+   Then put that login into `DATABASE_URL` in `.env`: `postgresql+asyncpg://dual_lens_login:THE_PASSWORD@127.0.0.1:5432/dual_lens`.
 
 5. **Run the worker.** It calls the real evaluators, so it needs `EVALUATOR_MODE=live` and the gateway settings. It also needs `STORAGE_DIR`, the private folder for uploaded files. For example, create `.storage` in this project and put its full path in `.env`.
 

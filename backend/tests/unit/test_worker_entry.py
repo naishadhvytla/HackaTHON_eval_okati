@@ -16,7 +16,7 @@ from app.config import ConfigurationError, Settings
 from app.db.engine import build_engine, describe_error, is_outage
 from app.intake.storage import LocalStorage
 from app.notifications.mail import ConsoleMailer
-from scripts import audit_check, daily
+from scripts import audit_check, create_login, daily
 from worker import __main__ as entry
 from worker.runner import WorkerConfig
 
@@ -278,4 +278,42 @@ def test_the_daily_clean_up_reports_what_happened(
 
     monkeypatch.setattr(daily, "_run", run)
     assert daily.main(["--anchors", "anchors.txt"]) == code
+    assert printed in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("values", "code", "printed"),
+    [
+        ({}, 2, "set DATABASE_URL"),
+        ({"DATABASE_URL": "postgresql+asyncpg://x:y@127.0.0.1:1/none"}, 2, "APP_DB_PASSWORD"),
+        (
+            {
+                "DATABASE_URL": "postgresql+asyncpg://x:y@127.0.0.1:1/none",
+                "APP_DB_PASSWORD": "short",
+            },
+            1,
+            "Refused: the password needs at least 16 characters",
+        ),
+        (
+            {
+                "DATABASE_URL": "postgresql+asyncpg://x:y@127.0.0.1:1/none",
+                "APP_DB_PASSWORD": "a-long-enough-password-1",
+            },
+            3,
+            "The login could not be made",
+        ),
+    ],
+)
+def test_the_login_script_says_what_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    values: dict[str, str],
+    code: int,
+    printed: str,
+) -> None:
+    for name in ("DATABASE_URL", "APP_DB_PASSWORD", "APP_DB_LOGIN"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+    assert create_login.main() == code
     assert printed in capsys.readouterr().out

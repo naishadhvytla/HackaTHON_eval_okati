@@ -1,0 +1,97 @@
+# Render Blueprint for the API, the worker and the daily clean-up. Nothing deploys by itself:
+# autoDeployTrigger is off until the owner decides otherwise. The website goes to Vercel
+# (frontend/vercel.json), the database, sign-in and files to Supabase.
+#
+# Values marked "sync: false" are typed into the Render dashboard once; none is in git (SEC-05).
+# Migrations are not run here: they need the owner of the database, not the application's login.
+# See docs/RUNBOOK.md.
+
+envVarGroups:
+  - name: dual-lens-backend
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: EVALUATOR_MODE
+        value: live
+      - key: AUTO_FINALIZATION_ENABLED
+        value: "false" # until a benchmark run is accepted (DEC-07)
+      - key: EMAIL_BACKEND
+        value: smtp
+      - key: SUPABASE_STORAGE_BUCKET
+        value: submissions
+      # The limited login of the application (DEC-63), never the owner.
+      - key: DATABASE_URL
+        sync: false
+      - key: LLM_BASE_URL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: EVALUATOR_A_MODEL
+        sync: false
+      - key: EVALUATOR_A_PROVIDER
+        sync: false
+      - key: EVALUATOR_B_MODEL
+        sync: false
+      - key: EVALUATOR_B_PROVIDER
+        sync: false
+      - key: ADVISOR_MODEL
+        sync: false
+      - key: MODEL_PRICES_JSON
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: TRUSTED_PROXIES
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+
+services:
+  - type: web
+    name: dual-lens-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - fromGroup: dual-lens-backend
+
+  - type: worker
+    name: dual-lens-worker
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerCommand: python -m worker
+    autoDeployTrigger: "off"
+    envVars:
+      - fromGroup: dual-lens-backend
+
+  # Once a day at 03:00 UTC. A cron job has no disk of its own, so the audit anchor is printed to
+  # the log, which Render keeps outside the database. Check before the first deploy that Render
+  # accepts "runtime: docker" for a cron job; the documentation read on 19 Dec 2026 did not say.
+  - type: cron
+    name: dual-lens-daily
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerCommand: python -m scripts.daily
+    schedule: "0 3 * * *"
+    autoDeployTrigger: "off"
+    envVars:
+      - fromGroup: dual-lens-backend

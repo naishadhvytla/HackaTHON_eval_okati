@@ -1,0 +1,10 @@
+# Only what the build needs. Secrets and local results never go in (SEC-05).
+.env
+.env.*
+node_modules
+.next
+coverage
+e2e
+playwright-report
+test-results
+tsconfig.tsbuildinfo
