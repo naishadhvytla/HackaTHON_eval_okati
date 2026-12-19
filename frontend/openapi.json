@@ -341,6 +341,10 @@
       "title": "A Relies On",
       "type": "array"
      },
+     "a_view": {
+      "title": "A View",
+      "type": "string"
+     },
      "b_relies_on": {
       "items": {
        "type": "string"
@@ -348,18 +352,19 @@
       "title": "B Relies On",
       "type": "array"
      },
-     "criterion_id": {
-      "title": "Criterion Id",
+     "b_view": {
+      "title": "B View",
       "type": "string"
      },
-     "difference": {
-      "title": "Difference",
+     "criterion_id": {
+      "title": "Criterion Id",
       "type": "string"
      }
     },
     "required": [
      "criterion_id",
-     "difference",
+     "a_view",
+     "b_view",
      "a_relies_on",
      "b_relies_on"
     ],
@@ -367,7 +372,7 @@
     "type": "object"
    },
    "BriefView": {
-    "description": "Written by a third AI for the judge. It has no marks of its own (DEC-127).",
+    "description": "By a third AI for the judge: each view retold apart, no marks of its own (DEC-127).",
     "properties": {
      "criteria": {
       "items": {

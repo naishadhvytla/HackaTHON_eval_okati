@@ -908,7 +908,11 @@ PERSONAL: dict[str, tuple[str, ...]] = {
     "criterion_scores": (_in("evaluation_id", "visible_evaluations"), "false"),
     "evidence_references": (_in("criterion_score_id", "visible_scores"), "false"),
     "verification_results": (_in("job_id", "visible_jobs"), "false"),
-    "judge_briefs": (_in("job_id", "visible_jobs"), "false"),
+    # Judges see only a brief that passed. Organizers see each one, because each one has cost.
+    "judge_briefs": (
+        f"{_in('job_id', 'managed_jobs')} OR status = 'READY' AND {_in('job_id', 'visible_jobs')}",
+        "false",
+    ),
     "manual_reviews": (
         _in("job_id", "visible_jobs"),
         f"judge_id = {ME} AND {_in('job_id', 'my_review_jobs')}",

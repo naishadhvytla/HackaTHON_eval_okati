@@ -47,7 +47,7 @@ const WORDS: Record<Schema["Setting"], { title: string; text: string }> = {
   },
   advisor_enabled: {
     title: "A brief for the judge",
-    text: "For projects that go to a judge, a third AI describes where the two evaluators differ. It cannot give marks. Its cost counts towards the budget.",
+    text: "For projects that go to a judge, a third AI retells in short what each evaluator bases its view on. It cannot give marks, and it never sees a project with a suspected attack. Its cost counts towards the budget.",
   },
 };
 

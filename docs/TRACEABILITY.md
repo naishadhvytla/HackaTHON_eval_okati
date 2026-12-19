@@ -161,6 +161,18 @@ Each requirement in the SRS (`docs/source/SRS.pdf`), and each build invariant, i
 | BD-14 | Per-hackathon budget cap set by the organizer | `evaluation/budget.py`, `db/jobs.py`, `worker/` | `tests/integration/test_worker.py::test_the_budget_cap_is_checked_before_anything_is_sent`, `::test_a_running_job_has_already_reserved_its_share_of_the_budget`; setting the cap: `tests/integration/test_hackathons_api.py::test_after_closing_only_the_budget_changes` | 3, 4 | proven |
 | BD-15 | GitHub README and file tree of public repos; code never executed | `intake/github.py`, `worker/` | `tests/unit/intake/test_github.py` (mocked HTTP), `tests/integration/test_preparation.py::test_a_private_repository_is_flagged_for_the_judge`; never tried on the real GitHub yet | 4 | partial |
 
+## Extensions beyond the SRS (Phase 7)
+
+Each one is off at first, is switched with a written reason, and can only send a project to a judge or tell the judge something (DEC-05, DEC-125 to DEC-129).
+
+| ID | Extension | Module | Test | Phase | Status |
+|---|---|---|---|---|---|
+| EXT-01 | The frame: switches with a reason, one place in the routing that can only add reasons | `domain/settings.py`, `db/configuration.py`, `evaluation/routing.py` | `tests/unit/evaluation/test_routing.py::test_any_escalation_forces_review`, `tests/unit/verification/test_properties.py::test_routing_is_monotone_an_added_escalation_never_turns_review_into_auto`, `tests/unit/extensions/test_checks.py::test_no_extension_ever_turns_a_review_into_a_score`, `tests/integration/test_admin_api.py::test_a_changed_setting_is_recorded_with_its_reason` | 7 | proven |
+| EXT-02 | An invented quotation goes to a judge (`QUOTE_NOT_FOUND`) | `extensions/checks.py` | `tests/unit/extensions/test_checks.py::test_an_invented_quotation_goes_to_a_judge`, `::test_a_quotation_has_to_be_in_the_evidence_that_is_named`, `::test_an_evaluator_may_quote_what_it_was_asked` | 7 | proven |
+| EXT-03 | Weak evidence for a heavy criterion, and a mean near a limit (`WEAK_EVIDENCE`, `NEAR_CUT_OFF`); a broken check also goes to a judge | `extensions/checks.py` | `tests/unit/extensions/test_checks.py::test_too_little_evidence_matters_only_for_a_heavy_criterion`, `::test_a_mean_within_two_marks_of_the_limit_goes_to_a_judge`, `::test_a_check_that_breaks_sends_the_project_to_a_judge` | 7 | proven |
+| EXT-04 | A brief for the judge: each view retold apart, no marks, no verdict, no brief after a suspected injection, its cost counted | `extensions/brief.py`, `worker/briefing.py`, `db/briefs.py`, `reviews/[id]/brief.tsx` | `tests/unit/extensions/test_brief.py` (all), `tests/integration/test_briefs.py` (all), `tests/integration/test_demo_fill.py`, `frontend/e2e/whole-way.spec.ts` | 7 | proven with a scripted model; the real model not tried |
+| EXT-05 | Cross-critique only as an offline experiment on the gold set | `extensions/cross_critique.py`, `scripts/cross_critique_experiment.py` | `tests/unit/extensions/test_cross_critique.py::test_nothing_that_scores_for_real_imports_the_experiment`, `::test_the_script_seals_the_first_round_and_compares` | 7 | proven; a real run needs the gold set |
+
 ## Use cases (SRS section 8)
 
 | UC | Use case | Actor | API (phase 4) | Screen (phase 5) | Status |

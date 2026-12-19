@@ -113,22 +113,14 @@ class ScriptedAdvisor:
             "criteria": [
                 {
                     "criterion_id": a["criterion_id"],
-                    "difference": self._difference(a, b),
+                    "a_view": a["justification"],
+                    "b_view": b["justification"],
                     "a_relies_on": a["evidence_refs"],
                     "b_relies_on": b["evidence_refs"],
                 }
                 for a, b in zip(both["A"], both["B"], strict=True)
             ],
-            "open_questions": ["Which part of the project do both evaluators not mention?"],
+            "open_questions": ["Which part of the project has no evidence in the files?"],
         }
         raw = json.dumps(brief, ensure_ascii=False)
         return CallResult(raw, self.model, len(prompt) // 4, len(raw) // 4, "json_schema")
-
-    @staticmethod
-    def _difference(a: dict[str, Any], b: dict[str, Any]) -> str:
-        if a["score"] == b["score"]:
-            return f"Both give {a['score']} marks."
-        return (
-            f"Evaluator A gives {a['score']} marks: {a['justification']} "
-            f"Evaluator B gives {b['score']} marks: {b['justification']}"
-        )

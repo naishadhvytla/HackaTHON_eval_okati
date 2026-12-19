@@ -5,7 +5,7 @@ Dual Lens scores each hackathon submission with **two independent LLM evaluators
 - A result is auto-finalized only when both outputs are valid, nothing is flagged, no single criterion differs too much, and the two totals are within **5.00 marks** of each other.
 - Every other case goes to a human judge.
 
-**Status:** Phase 6 complete. The system can be tried without any key. A real benchmark, a real Supabase project and the hosting are still missing. See [`docs/PLAN.md`](docs/PLAN.md).
+**Status:** Phase 7 complete. The system can be tried without any key. Extra checks and a brief for judges exist, all switched off at first. A real benchmark, a real Supabase project and the hosting are still missing. See [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Prerequisites (Windows)
 

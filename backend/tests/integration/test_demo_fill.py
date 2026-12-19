@@ -11,6 +11,7 @@ from app.intake.storage import LocalStorage
 from e2e.evaluators import ScriptedAdvisor
 from e2e.fill import TITLE, fill
 from e2e.recorded import recorded_evaluators
+from e2e.stack import FREE
 from tests.support.api import application, client
 from tests.support.auth import bearer
 from tests.support.benchmarks import add_accepted
@@ -39,6 +40,7 @@ async def test_every_demo_project_ends_where_it_should(
         storage=storage,
         advisor=ScriptedAdvisor(),
         advisor_enabled=True,
+        prices=dict.fromkeys(("recorded-a", "recorded-b", "scripted-brief"), FREE),
     )
     stop = asyncio.Event()
     async with client(application(engine=app_engine, root=tmp_path)) as api:
@@ -72,6 +74,7 @@ async def test_every_demo_project_ends_where_it_should(
     [hackathon] = await rows(engine, "SELECT title, state FROM hackathons")
     assert (hackathon["title"], hackathon["state"]) == (TITLE, "EVALUATION")
     # Where two valid answers differ, the judge has a brief, and every one of them keeps the rules.
+    # The scanner has none: a hidden text in it tries to influence the evaluators.
     briefs = await rows(
         engine,
         "SELECT s.title, b.status, b.problem FROM judge_briefs b JOIN evaluation_jobs j "
@@ -82,7 +85,6 @@ async def test_every_demo_project_ends_where_it_should(
         for title in (
             "Night Bus Board",
             "Canteen Waste Watch",
-            "Attendance Scanner",
             "Solar Charging Bench",
         )
     ]

@@ -28,5 +28,5 @@ It is switched off at the start. Switching it on needs a written reason and is i
 
 | Risk | What I do |
 |---|---|
-| The brief influences the judge | It is shown below both evaluations, is marked as written by an AI, names no winner, and is refused if it contains a number of marks that neither evaluator gave. |
+| The brief influences the judge | It is shown below both evaluations, is marked as written by an AI, names no winner, and is refused if it contains marks that neither evaluator gave, or advice. |
 | More reasons mean more work for judges | Each extension has its own switch, and the report says how often it was the reason. |

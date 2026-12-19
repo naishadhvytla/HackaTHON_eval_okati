@@ -80,6 +80,7 @@ from app.intake.sandbox import DEFAULT_TIMEOUT_SECONDS
 from app.intake.storage import FileReader
 from app.package.hashing import package_hash, rubric_fingerprint
 from app.package.models import FrozenPackage
+from app.verification.reasons import INJECTION_REASONS
 from worker.briefing import BriefRequest, write_brief
 from worker.building import BUILD_SECONDS, build_apart
 
@@ -397,12 +398,18 @@ async def _brief(  # noqa: PLR0913, PLR0917 - one argument per fact about the fi
     result: JobResult,
     clock: Clock,
 ) -> None:
-    """Only for a judge, and only if there are two valid answers to compare."""
+    """Only for a judge, and only if there are two valid answers to retell.
+
+    Never after a suspected injection: a text that tries to influence an AI would get a third one,
+    and its answer would go straight to the judge.
+    """
     a, b = valid_output(result.run_a), valid_output(result.run_b)
     is_for_judge = result.routing.route is Route.MANUAL_REVIEW
-    if not config.advisor_enabled or config.advisor is None or not is_for_judge:
+    is_suspicious = any(reason.code in INJECTION_REASONS for reason in result.routing.reasons)
+    if not config.advisor_enabled or not is_for_judge or is_suspicious or a is None or b is None:
         return
-    if a is None or b is None:
+    if config.advisor is None:
+        logger.warning("job %s: no brief, because ADVISOR_MODEL is not set", job.id)
         return
     request = BriefRequest(
         job.id, context.hackathon_id, context.budget_cap, Disagreement(package, a, b)

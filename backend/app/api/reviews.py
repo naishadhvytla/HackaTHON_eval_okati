@@ -157,13 +157,14 @@ class CorrectionView(BaseModel):
 
 class BriefCriterionView(BaseModel):
     criterion_id: str
-    difference: str
+    a_view: str
+    b_view: str
     a_relies_on: list[str]
     b_relies_on: list[str]
 
 
 class BriefView(BaseModel):
-    """Written by a third AI for the judge. It has no marks of its own (DEC-127)."""
+    """By a third AI for the judge: each view retold apart, no marks of its own (DEC-127)."""
 
     model: str
     criteria: list[BriefCriterionView]

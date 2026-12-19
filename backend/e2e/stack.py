@@ -15,6 +15,7 @@ import json
 import os
 import secrets
 import tempfile
+from decimal import Decimal
 from pathlib import Path
 from typing import Final
 from urllib.parse import urlsplit
@@ -30,7 +31,7 @@ from alembic import command
 from app.api.main import create_app
 from app.api.services import Services, defaults_from
 from app.auth.tokens import TokenVerifier
-from app.config import Settings
+from app.config import ModelPrice, Settings
 from app.db.models import APP_ROLE
 from app.domain.roles import Role
 from app.evaluation.orchestrator import EvaluationPolicy
@@ -53,6 +54,7 @@ API_PORT: Final = int(os.environ.get("DEMO_API_PORT", "8000"))
 AUTH_PORT: Final = int(os.environ.get("DEMO_AUTH_PORT", "54321"))
 PAGE: Final = os.environ.get("DEMO_PAGE", "http://localhost:3000")
 FILL: Final = os.environ.get("DEMO_FILL") == "1"
+FREE: Final = ModelPrice(input=Decimal(0), output=Decimal(0))
 MODELS: Final = ("scripted-a", "scripted-b")
 # For this program only. They exist nowhere else, and only while it runs.
 PASSWORD: Final = "demo-password"  # noqa: S105
@@ -200,6 +202,7 @@ async def _serve(folder: Path) -> None:
         auto_finalization_enabled=True,
         advisor=ScriptedAdvisor(),
         advisor_enabled=True,
+        prices=dict.fromkeys((*MODELS, ScriptedAdvisor().model), FREE),
         poll_seconds=0.5,
     )
     stop = asyncio.Event()

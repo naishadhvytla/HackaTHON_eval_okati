@@ -3,7 +3,14 @@ import { readFileSync } from "node:fs";
 import { expect } from "@playwright/test";
 
 import { confirm, inspect, signIn, test } from "./people";
-import { assignJudge, createHackathon, evaluate, submitProject, writeRubric } from "./story";
+import {
+  assignJudge,
+  createHackathon,
+  EVALUATED,
+  evaluate,
+  submitProject,
+  writeRubric,
+} from "./story";
 
 const TITLE = "Campus Hack";
 
@@ -22,9 +29,9 @@ test("from a new hackathon to the released results", async ({ browser }) => {
   // Exactly 5.00 is within the rule, 5.01 is not (BR-04).
   const alpha = organizer.getByRole("row", { name: /Alpha/ });
   const beta = organizer.getByRole("row", { name: /Beta/ });
-  await expect(alpha).toContainText("Scored by the rule");
+  await expect(alpha).toContainText("Scored by the rule", EVALUATED);
   await expect(alpha).toContainText("82.5");
-  await expect(beta).toContainText("Waiting for a judge");
+  await expect(beta).toContainText("Waiting for a judge", EVALUATED);
 
   // Before the release, the state tells a team nothing.
   await asha.reload();
@@ -48,7 +55,7 @@ test("from a new hackathon to the released results", async ({ browser }) => {
   await expect(judge.getByRole("dialog")).toContainText("The average wait fell from 25 to 14");
   await judge.getByRole("button", { name: "Close" }).click();
   await expect(judge.getByRole("button", { name: /^F1:/ }).first()).toBeFocused();
-  await judge.getByText("Where the two differ, in short").click();
+  await judge.getByText("Both views in short").click();
   await expect(judge.getByText("Written by an AI (scripted-brief)")).toBeVisible();
   await judge.getByLabel("Final score").fill("84.5");
   await judge.getByLabel("Reason for this score").fill("The measurements support a score between both.");

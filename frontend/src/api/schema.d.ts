@@ -996,16 +996,18 @@ export interface components {
         BriefCriterionView: {
             /** A Relies On */
             a_relies_on: string[];
+            /** A View */
+            a_view: string;
             /** B Relies On */
             b_relies_on: string[];
+            /** B View */
+            b_view: string;
             /** Criterion Id */
             criterion_id: string;
-            /** Difference */
-            difference: string;
         };
         /**
          * BriefView
-         * @description Written by a third AI for the judge. It has no marks of its own (DEC-127).
+         * @description By a third AI for the judge: each view retold apart, no marks of its own (DEC-127).
          */
         BriefView: {
             /** Criteria */

@@ -26,6 +26,7 @@ CUT_OFF_MARGIN: Final = Decimal(2)
 _HALF: Final = Decimal("0.5")
 # Single quotation marks are left out: they cannot be told from apostrophes.
 _QUOTATION: Final = re.compile(r'"([^"]+)"|“([^”]+)”|«([^»]+)»|„([^“”]+)[“”]')
+_INCHES: Final = re.compile(r'(?<=\d)"')
 _LEFT_OUT: Final = re.compile(r"\[?(?:\.{3,}|…)\]?")
 _WORD: Final = re.compile(r"\w+")
 
@@ -57,7 +58,7 @@ def _words(text: str) -> str:
 
 def quotes_in(text: str) -> Iterator[str]:
     """What stands in quotation marks. Where something is left out, each part counts alone."""
-    for match in _QUOTATION.finditer(text):
+    for match in _QUOTATION.finditer(_INCHES.sub("", text)):
         quoted = next(group for group in match.groups() if group is not None)
         for part in _LEFT_OUT.split(quoted):
             if len(_WORD.findall(part)) >= MIN_QUOTED_WORDS:
@@ -70,13 +71,21 @@ def _assessments(outputs: Iterable[EvaluatorOutput]) -> Iterator[CriterionAssess
 
 
 def _quotes(package: FrozenPackage, outputs: tuple[EvaluatorOutput, ...]) -> list[Reason]:
-    """The quotation has to be in one of the evidence units that the evaluator names for it."""
-    units = {unit.unit_id: _words(unit.text) for unit in package.units}
+    """The quotation has to be in the evidence that the evaluator names for it. It may also be from
+    the rubric or the problem statement: an evaluator can quote what it was asked.
+    """
+    units = {unit.unit_id: unit.text for unit in package.units}
+    task = [package.problem_statement]
+    for criterion in package.rubric.criteria:
+        bands = (f"{band.label} {band.description}" for band in criterion.bands)
+        task += [criterion.name, criterion.description, *bands]
+    asked = [_words(text) for text in task]
     return [
         Reason(ReasonCode.QUOTE_NOT_FOUND, one.criterion_id)
         for one in _assessments(outputs)
+        for named in (_words(" ".join(units[unit] for unit in one.evidence_refs)),)
         if any(
-            not any(_words(quote) in units[unit] for unit in one.evidence_refs)
+            not any(_words(quote) in text for text in (named, *asked))
             for quote in quotes_in(one.justification)
         )
     ]

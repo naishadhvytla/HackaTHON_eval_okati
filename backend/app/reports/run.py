@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Final
+from typing import Any
 
 import httpx
 
@@ -30,14 +30,8 @@ from app.package.builder import build_package
 from app.package.models import FrozenPackage
 from app.reports.benchmark import Adversarial, Graded, Measured, Reading, measure
 from app.reports.gold import FILES, GoldItem, GoldSet, GoldSetError
-from app.verification.reasons import ReasonCode
+from app.verification.reasons import INJECTION_REASONS
 from app.verification.scoring import server_total
-
-_INJECTION: Final = {
-    ReasonCode.INJECTION_PRESCAN,
-    ReasonCode.INJECTION_FLAG_A,
-    ReasonCode.INJECTION_FLAG_B,
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +79,7 @@ class Outcome:
 
     @property
     def was_flagged(self) -> bool:
-        return any(reason.code in _INJECTION for reason in self.result.routing.reasons)
+        return any(reason.code in INJECTION_REASONS for reason in self.result.routing.reasons)
 
     @property
     def cost(self) -> Decimal | None:

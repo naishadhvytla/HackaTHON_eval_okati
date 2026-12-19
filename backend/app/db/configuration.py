@@ -157,7 +157,7 @@ async def change_setting(  # noqa: PLR0913 - which setting, to what, why, by who
         msg = "This needs an accepted benchmark of the present models and prompt first."
         raise RefusedError(msg)
     if setting is Setting.ADVISOR and wanted is True and not has_advisor:
-        msg = "No model is set up for the brief. The server needs ADVISOR_MODEL first."
+        msg = "The server needs a model for the brief (ADVISOR_MODEL) and its price first."
         raise RefusedError(msg)
     await connection.execute(
         insert(config_changes).values(

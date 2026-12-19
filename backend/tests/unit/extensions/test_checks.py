@@ -59,6 +59,7 @@ def quoted(package: FrozenPackage, text: str) -> EvaluatorOutput:
         ("It doesn't say how it's done, and that's all.", []),  # these are apostrophes
         ('"the first part ... and the last part"', ["the first part", "and the last part"]),
         ('An opening " that never ends', []),
+        ('The 5" screen and "words that nobody wrote" here', ["words that nobody wrote"]),
     ],
 )
 def test_what_counts_as_a_quotation(text: str, found: list[str]) -> None:
@@ -92,6 +93,23 @@ def test_a_quotation_has_to_be_in_the_evidence_that_is_named(package: FrozenPack
         package, justification=f'It says "{real}".', evidence_refs=(other.unit_id,)
     )
     assert reasons(package, ExtraChecks(quotes=True), right_place, None) == []
+
+
+def test_an_evaluator_may_quote_what_it_was_asked(package: FrozenPackage) -> None:
+    for asked in (package.problem_statement, package.rubric.criteria[0].bands[0].description):
+        words = " ".join(asked.split()[:4])
+        assert reasons(package, ExtraChecks(quotes=True), quoted(package, f'"{words}"'), None) == []
+
+
+def test_a_quotation_may_go_over_two_units_that_are_both_named(package: FrozenPackage) -> None:
+    first, second = package.units[:2]
+    across = f"{' '.join(first.text.split()[-3:])} {' '.join(second.text.split()[:3])}"
+    both = (first.unit_id, second.unit_id)
+    made = output(package, justification=f'"{across}"', evidence_refs=both)
+    assert reasons(package, ExtraChecks(quotes=True), made, None) == []
+    assert (
+        len(reasons(package, ExtraChecks(quotes=True), quoted(package, f'"{across}"'), None)) == 1
+    )
 
 
 def test_a_part_of_a_word_is_no_quotation(package: FrozenPackage) -> None:

@@ -61,6 +61,12 @@ export async function submitProject(
   await expect(student.getByText(/Submitted on/)).toBeVisible();
 }
 
+/**
+ * How long a page may wait for the worker to finish an evaluation. It works in the background, and
+ * on a busy computer building the evidence alone can take twenty seconds.
+ */
+export const EVALUATED = { timeout: 90_000 };
+
 export async function evaluate(organizer: Page): Promise<void> {
   await organizer.getByRole("link", { name: "Overview" }).click();
   await confirm(organizer, "Close the submissions");

@@ -5,6 +5,7 @@ Codes are part of the audit record and the judge screen. Never rename one: add a
 
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Final
 
 
 class ReasonCode(StrEnum):
@@ -54,6 +55,11 @@ class ReasonCode(StrEnum):
     WEAK_EVIDENCE = "WEAK_EVIDENCE"
     NEAR_CUT_OFF = "NEAR_CUT_OFF"
     EXTENSION_FAILED = "EXTENSION_FAILED"
+
+
+INJECTION_REASONS: Final = frozenset(
+    {ReasonCode.INJECTION_PRESCAN, ReasonCode.INJECTION_FLAG_A, ReasonCode.INJECTION_FLAG_B}
+)
 
 
 @dataclass(frozen=True, slots=True)

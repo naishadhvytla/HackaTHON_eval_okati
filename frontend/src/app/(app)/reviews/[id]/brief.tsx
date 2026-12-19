@@ -1,5 +1,4 @@
 import type { Schema } from "@/api/client";
-import { Written } from "@/components/page";
 
 interface BriefProps {
   review: Schema["ReviewView"];
@@ -7,10 +6,11 @@ interface BriefProps {
 }
 
 /**
- * Where the two evaluators differ, described by a third AI (DEC-127).
+ * What each evaluator bases its view on, retold by a third AI (DEC-127).
  *
  * It comes after both evaluations and starts closed, so that judges see the evaluations themselves
- * first. The server has checked that it gives no marks of its own and no advice.
+ * first. The server refuses a brief that adds numbers, judges or compares, but it cannot understand
+ * a text. That is why the page says that it can be wrong.
  */
 export function Brief({ review, onOpen }: BriefProps) {
   const { brief } = review;
@@ -48,7 +48,7 @@ export function Brief({ review, onOpen }: BriefProps) {
   return (
     <details>
       <summary className="cursor-pointer text-lg font-bold">
-        Where the two differ, in short
+        Both views in short
       </summary>
       <p className="mt-2 max-w-prose rounded-md bg-field p-3 text-sm">
         Written by an AI ({brief.model}) that has read both evaluations. It can be wrong. The decision
@@ -60,9 +60,14 @@ export function Brief({ review, onOpen }: BriefProps) {
           return (
             <div key={one.criterion_id}>
               <dt className="font-bold">{name}</dt>
-              <dd>
-                <Written>{one.difference}</Written>
+              <dd className="max-w-prose break-words whitespace-pre-wrap">
+                <p>
+                  <strong>Evaluator A:</strong> {one.a_view}
+                </p>
                 {relies("A", name, one.a_relies_on)}
+                <p>
+                  <strong>Evaluator B:</strong> {one.b_view}
+                </p>
                 {relies("B", name, one.b_relies_on)}
               </dd>
             </div>
@@ -73,8 +78,8 @@ export function Brief({ review, onOpen }: BriefProps) {
         <>
           <h3 className="mt-4 font-bold">Questions you could look into</h3>
           <ul className="list-disc pl-5">
-            {brief.open_questions.map((question) => (
-              <li key={question}>{question}</li>
+            {brief.open_questions.map((question, index) => (
+              <li key={index}>{question}</li>
             ))}
           </ul>
         </>

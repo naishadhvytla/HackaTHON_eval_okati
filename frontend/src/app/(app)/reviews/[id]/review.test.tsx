@@ -47,7 +47,8 @@ describe("the comparison", () => {
       criteria: [
         {
           criterion_id: "C1",
-          difference: "A looks at the <b>test</b>, B at the idea.",
+          a_view: "It looks at the <b>test</b>.",
+          b_view: "It looks at the idea.",
           a_relies_on: ["F1:p1:1"],
           b_relies_on: ["F9:gone:1"],
         },
@@ -55,7 +56,7 @@ describe("the comparison", () => {
       open_questions: ["Was the test done on campus?"],
     };
     await show(review({ brief }), "JUDGE");
-    const summary = screen.getByText("Where the two differ, in short");
+    const summary = screen.getByText("Both views in short");
     const details = summary.closest("details")!;
     expect(details.open).toBe(false);
     const comparison = screen.getByRole("region", { name: "Criterion by criterion" });
@@ -63,7 +64,7 @@ describe("the comparison", () => {
     expect(isAfter).not.toBe(0);
     await userEvent.click(summary);
     expect(details.textContent).toContain("Written by an AI (adviser)");
-    expect(details.textContent).toContain("A looks at the <b>test</b>, B at the idea.");
+    expect(details.textContent).toContain("Evaluator A: It looks at the <b>test</b>.");
     expect(details.textContent).toContain("Was the test done on campus?");
     await userEvent.click(screen.getByRole("button", { name: /^F1:p1:1\s+in the brief/ }));
     expect(screen.getByRole("dialog").textContent).toContain("It <b>works</b>.");
@@ -71,7 +72,7 @@ describe("the comparison", () => {
 
   test("without a brief there is no empty place for it", async () => {
     await show(review(), "JUDGE");
-    expect(screen.queryByText("Where the two differ, in short")).toBeNull();
+    expect(screen.queryByText("Both views in short")).toBeNull();
   });
 
   test("shows every part that could not be read once", async () => {

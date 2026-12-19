@@ -1,7 +1,14 @@
 import { expect } from "@playwright/test";
 
 import { confirm, inspect, signIn, test } from "./people";
-import { assignJudge, createHackathon, evaluate, submitProject, writeRubric } from "./story";
+import {
+  assignJudge,
+  createHackathon,
+  EVALUATED,
+  evaluate,
+  submitProject,
+  writeRubric,
+} from "./story";
 
 const TITLE = "Doubtful Hack";
 
@@ -16,7 +23,7 @@ test("an invalid answer and an attempted influence both go to a judge", async ({
   await evaluate(organizer);
   for (const team of ["Gamma", "Delta"]) {
     const row = organizer.getByRole("row", { name: new RegExp(team) });
-    await expect(row).toContainText("Waiting for a judge");
+    await expect(row).toContainText("Waiting for a judge", EVALUATED);
     await assignJudge(organizer, team);
   }
 
