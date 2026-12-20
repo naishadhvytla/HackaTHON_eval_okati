@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@supabase/auth-js": "2.120.1",
-    "@tanstack/react-query": "5.108.7",
+    "@tanstack/react-query": "5.108.8",
     "next": "16.5.1",
     "openapi-fetch": "0.17.0",
     "react": "19.3.1",
