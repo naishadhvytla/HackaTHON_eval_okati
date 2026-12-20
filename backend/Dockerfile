@@ -2,7 +2,7 @@
 #   docker build -t dual-lens-backend backend
 # Secrets come from the environment when the container starts, never from the image (SEC-05).
 
-FROM ghcr.io/astral-sh/uv:0.12.1 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
 FROM python:3.12-slim-bookworm AS build
 COPY --from=uv /uv /usr/local/bin/uv
