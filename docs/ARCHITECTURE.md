@@ -12,7 +12,7 @@ Both pictures are also there to edit: [`system.svg`](diagrams/system.svg) and
 
 ## One submission, from start to score
 
-![How a project gets its score, in six steps](diagrams/evaluation.png)
+![How a project gets its score, in eight steps](diagrams/evaluation.png)
 
 1. **Intake** (`app/intake`): files are checked by type and content, stored privately, and read
    into text. A public GitHub repository adds its README and file tree. Code is never run (SEC-12).
