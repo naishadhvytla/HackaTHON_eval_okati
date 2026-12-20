@@ -3,7 +3,7 @@
 # NEXT_PUBLIC_* values are written into the pages when they are built, so they are build arguments.
 # They are public by name and by design: never put a secret in one (SEC-05).
 
-FROM node:24-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /web
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -14,7 +14,7 @@ ARG NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
 ENV NEXT_TELEMETRY_DISABLED=1 NEXT_OUTPUT=standalone
 RUN npm run build
 
-FROM node:24-alpine
+FROM node:25-alpine
 WORKDIR /web
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 COPY --from=build --chown=node:node /web/.next/standalone ./
