@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1760 1090" width="1760" height="1090" role="img" aria-label="Dual Lens: the system" font-family="'Atkinson Hyperlegible Next','Segoe UI',Arial,sans-serif">
+<defs><marker id="tip-16253a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#16253a"/></marker><marker id="tip-1f45b0" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#1f45b0"/></marker><marker id="tip-8a4300" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#8a4300"/></marker><marker id="tip-0b6650" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#0b6650"/></marker><marker id="tip-ad1f2d" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#ad1f2d"/></marker></defs>
+<rect width="1760" height="1090" fill="#fff"/>
+<text x="60" y="62" font-size="38" font-weight="800" fill="#16253a" text-anchor="start">Dual Lens: the system</text>
+<text x="60" y="98" font-size="21" font-weight="400" fill="#4a5a6e" text-anchor="start">Which programs there are, where they run, and what goes from one to the other</text>
+<rect x="60" y="140" width="230" height="290" rx="10" fill="#eaf0f4" stroke="#b8c6d2" stroke-width="1.5"/>
+<text x="175" y="176" font-size="22" font-weight="700" fill="#4a5a6e" text-anchor="middle">People</text>
+<rect x="80" y="194" width="190" height="46" rx="10" fill="#ffffff" stroke="#6c7f92" stroke-width="2.5"/>
+<text x="175.0" y="224.2" font-size="20" font-weight="700" fill="#16253a" text-anchor="middle">Student</text>
+<rect x="80" y="250" width="190" height="46" rx="10" fill="#ffffff" stroke="#6c7f92" stroke-width="2.5"/>
+<text x="175.0" y="280.2" font-size="20" font-weight="700" fill="#16253a" text-anchor="middle">Organizer</text>
+<rect x="80" y="306" width="190" height="46" rx="10" fill="#ffffff" stroke="#6c7f92" stroke-width="2.5"/>
+<text x="175.0" y="336.2" font-size="20" font-weight="700" fill="#16253a" text-anchor="middle">Judge</text>
+<rect x="80" y="362" width="190" height="46" rx="10" fill="#ffffff" stroke="#6c7f92" stroke-width="2.5"/>
+<text x="175.0" y="392.2" font-size="20" font-weight="700" fill="#16253a" text-anchor="middle">Administrator</text>
+<rect x="390" y="190" width="300" height="180" rx="10" fill="#ffffff" stroke="#6c7f92" stroke-width="2.5"/>
+<text x="412" y="227" font-size="25" font-weight="700" fill="#16253a" text-anchor="start">Website</text>
+<text x="412" y="258" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">Pages for all four roles.</text>
+<text x="412" y="285" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">Holds no secret, and</text>
+<text x="412" y="312" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">never calls an AI.</text>
+<text x="670" y="226" font-size="18" font-weight="600" fill="#4a5a6e" text-anchor="end">Vercel</text>
+<rect x="820" y="190" width="320" height="180" rx="10" fill="#ffffff" stroke="#6c7f92" stroke-width="2.5"/>
+<text x="842" y="227" font-size="25" font-weight="700" fill="#16253a" text-anchor="start">API</text>
+<text x="842" y="258" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">Checks the person, the</text>
+<text x="842" y="285" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">role and the input</text>
+<text x="842" y="312" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">of every request.</text>
+<text x="1120" y="226" font-size="18" font-weight="600" fill="#4a5a6e" text-anchor="end">Render</text>
+<path d="M 290 280 L 390 280" fill="none" stroke="#16253a" stroke-width="2.6" stroke-linejoin="round" marker-end="url(#tip-16253a)"/>
+<path d="M 690 280 L 820 280" fill="none" stroke="#16253a" stroke-width="2.6" stroke-linejoin="round" marker-end="url(#tip-16253a)"/>
+<rect x="715" y="220" width="80" height="22" fill="#fff" opacity=".92"/>
+<text x="755" y="236" font-size="18.5" font-weight="500" fill="#4a5a6e" text-anchor="middle">requests</text>
+<rect x="695" y="243" width="120" height="22" fill="#fff" opacity=".92"/>
+<text x="755" y="259" font-size="18.5" font-weight="500" fill="#4a5a6e" text-anchor="middle">with a token</text>
+<rect x="390" y="490" width="1310" height="235" rx="10" fill="#eaf0f4" stroke="#b8c6d2" stroke-width="1.5"/>
+<text x="1675" y="524" font-size="22" font-weight="700" fill="#4a5a6e" text-anchor="end">Supabase</text>
+<rect x="415" y="545" width="290" height="155" rx="10" fill="#ffffff" stroke="#6c7f92" stroke-width="2.5"/>
+<text x="437" y="582" font-size="25" font-weight="700" fill="#16253a" text-anchor="start">Sign-in</text>
+<text x="437" y="613" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">Accounts, passwords</text>
+<text x="437" y="640" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">and email links</text>
+<rect x="780" y="545" width="440" height="155" rx="10" fill="#16253a" stroke="#16253a" stroke-width="2.5"/>
+<text x="802" y="582" font-size="25" font-weight="700" fill="#ffffff" text-anchor="start">Database</text>
+<text x="802" y="613" font-size="19.5" font-weight="400" fill="#ffffff" text-anchor="start">Projects, scores, queue of jobs.</text>
+<text x="802" y="640" font-size="19.5" font-weight="400" fill="#ffffff" text-anchor="start">Row rules: who sees what.</text>
+<text x="802" y="667" font-size="19.5" font-weight="400" fill="#ffffff" text-anchor="start">Audit log: a chain of hashes.</text>
+<rect x="1300" y="545" width="375" height="155" rx="10" fill="#ffffff" stroke="#6c7f92" stroke-width="2.5"/>
+<text x="1322" y="582" font-size="25" font-weight="700" fill="#16253a" text-anchor="start">Private files</text>
+<text x="1322" y="613" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">Uploaded documents,</text>
+<text x="1322" y="640" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">open only through links</text>
+<text x="1322" y="667" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">that soon expire</text>
+<path d="M 490 370 L 490 545" fill="none" stroke="#16253a" stroke-width="2.6" stroke-linejoin="round" marker-end="url(#tip-16253a)"/>
+<rect x="497" y="424" width="80" height="22" fill="#fff" opacity=".92"/>
+<text x="502" y="440" font-size="18.5" font-weight="500" fill="#4a5a6e" text-anchor="start">signs in</text>
+<path d="M 880 370 L 880 432 L 650 432 L 650 545" fill="none" stroke="#16253a" stroke-width="2.6" stroke-linejoin="round" marker-end="url(#tip-16253a)"/>
+<rect x="675" y="404" width="178" height="22" fill="#fff" opacity=".92"/>
+<text x="764" y="420" font-size="18.5" font-weight="500" fill="#4a5a6e" text-anchor="middle">is the token real?</text>
+<path d="M 1020 370 L 1020 545" fill="none" stroke="#16253a" stroke-width="2.6" stroke-linejoin="round" marker-end="url(#tip-16253a)" marker-start="url(#tip-16253a)"/>
+<rect x="1027" y="408" width="159" height="22" fill="#fff" opacity=".92"/>
+<text x="1032" y="424" font-size="18.5" font-weight="500" fill="#4a5a6e" text-anchor="start">reads and writes</text>
+<rect x="1027" y="431" width="139" height="22" fill="#fff" opacity=".92"/>
+<text x="1032" y="447" font-size="18.5" font-weight="500" fill="#4a5a6e" text-anchor="start">as this person</text>
+<path d="M 1140 280 L 1488 280 L 1488 545" fill="none" stroke="#16253a" stroke-width="2.6" stroke-linejoin="round" marker-end="url(#tip-16253a)"/>
+<rect x="1495" y="384" width="149" height="22" fill="#fff" opacity=".92"/>
+<text x="1500" y="400" font-size="18.5" font-weight="500" fill="#4a5a6e" text-anchor="start">stores uploads,</text>
+<rect x="1495" y="407" width="110" height="22" fill="#fff" opacity=".92"/>
+<text x="1500" y="423" font-size="18.5" font-weight="500" fill="#4a5a6e" text-anchor="start">makes links</text>
+<rect x="60" y="800" width="630" height="210" rx="10" fill="#eaf0f4" stroke="#b8c6d2" stroke-width="1.5"/>
+<text x="82" y="834" font-size="22" font-weight="700" fill="#4a5a6e" text-anchor="start">AI gateway</text>
+<rect x="82" y="852" width="282" height="136" rx="10" fill="#e6ebfa" stroke="#1f45b0" stroke-width="2.5"/>
+<text x="104" y="889" font-size="25" font-weight="700" fill="#1f45b0" text-anchor="start">Evaluator A</text>
+<text x="104" y="920" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">A model of one</text>
+<text x="104" y="947" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">company</text>
+<rect x="386" y="852" width="282" height="136" rx="10" fill="#f9ecdd" stroke="#8a4300" stroke-width="2.5"/>
+<text x="408" y="889" font-size="25" font-weight="700" fill="#8a4300" text-anchor="start">Evaluator B</text>
+<text x="408" y="920" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">A model of another</text>
+<text x="408" y="947" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">company</text>
+<rect x="820" y="820" width="320" height="170" rx="10" fill="#ffffff" stroke="#6c7f92" stroke-width="2.5"/>
+<text x="842" y="857" font-size="25" font-weight="700" fill="#16253a" text-anchor="start">Worker</text>
+<text x="842" y="888" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">Prepares the evidence,</text>
+<text x="842" y="915" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">asks both evaluators,</text>
+<text x="842" y="942" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">applies the rules.</text>
+<text x="1120" y="856" font-size="18" font-weight="600" fill="#4a5a6e" text-anchor="end">Render</text>
+<path d="M 820 905 L 690 905" fill="none" stroke="#16253a" stroke-width="2.6" stroke-linejoin="round" marker-end="url(#tip-16253a)"/>
+<rect x="715" y="812" width="80" height="22" fill="#fff" opacity=".92"/>
+<text x="755" y="828" font-size="18.5" font-weight="500" fill="#4a5a6e" text-anchor="middle">the same</text>
+<rect x="715" y="835" width="80" height="22" fill="#fff" opacity=".92"/>
+<text x="755" y="851" font-size="18.5" font-weight="500" fill="#4a5a6e" text-anchor="middle">package,</text>
+<rect x="729" y="858" width="51" height="22" fill="#fff" opacity=".92"/>
+<text x="755" y="874" font-size="18.5" font-weight="500" fill="#4a5a6e" text-anchor="middle">twice</text>
+<path d="M 940 820 L 940 700" fill="none" stroke="#16253a" stroke-width="2.6" stroke-linejoin="round" marker-end="url(#tip-16253a)" marker-start="url(#tip-16253a)"/>
+<rect x="823" y="740" width="110" height="22" fill="#fff" opacity=".92"/>
+<text x="928" y="756" font-size="18.5" font-weight="500" fill="#4a5a6e" text-anchor="end">takes jobs,</text>
+<rect x="794" y="763" width="139" height="22" fill="#fff" opacity=".92"/>
+<text x="928" y="779" font-size="18.5" font-weight="500" fill="#4a5a6e" text-anchor="end">stores results</text>
+<path d="M 1070 820 L 1070 766 L 1488 766 L 1488 700" fill="none" stroke="#16253a" stroke-width="2.6" stroke-linejoin="round" marker-end="url(#tip-16253a)"/>
+<rect x="1203" y="738" width="149" height="22" fill="#fff" opacity=".92"/>
+<text x="1278" y="754" font-size="18.5" font-weight="500" fill="#4a5a6e" text-anchor="middle">reads the files</text>
+<rect x="1215" y="820" width="215" height="76" rx="10" fill="#ffffff" stroke="#6c7f92" stroke-width="2.5"/>
+<text x="1322.5" y="852.4" font-size="22" font-weight="700" fill="#16253a" text-anchor="middle">GitHub</text>
+<text x="1322.5" y="883.4" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="middle">public README</text>
+<rect x="1215" y="914" width="215" height="76" rx="10" fill="#ffffff" stroke="#6c7f92" stroke-width="2.5"/>
+<text x="1322.5" y="946.4" font-size="22" font-weight="700" fill="#16253a" text-anchor="middle">Email</text>
+<text x="1322.5" y="977.4" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="middle">news for people</text>
+<path d="M 1140 858 L 1215 858" fill="none" stroke="#16253a" stroke-width="2.6" stroke-linejoin="round" marker-end="url(#tip-16253a)"/>
+<path d="M 1140 952 L 1215 952" fill="none" stroke="#16253a" stroke-width="2.6" stroke-linejoin="round" marker-end="url(#tip-16253a)"/>
+<rect x="1470" y="820" width="230" height="170" rx="10" fill="#ffffff" stroke="#6c7f92" stroke-width="2.5"/>
+<text x="1492" y="857" font-size="23" font-weight="700" fill="#16253a" text-anchor="start">Daily clean-up</text>
+<text x="1492" y="888" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">Checks the log, and</text>
+<text x="1492" y="915" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">deletes texts 180 days</text>
+<text x="1492" y="942" font-size="19.5" font-weight="400" fill="#16253a" text-anchor="start">after the results.</text>
+<path d="M 1600 820 L 1600 727" fill="none" stroke="#16253a" stroke-width="2.6" stroke-linejoin="round" marker-end="url(#tip-16253a)"/>
+<text x="60" y="1054" font-size="19.5" font-weight="400" fill="#4a5a6e" text-anchor="start">All secrets are in the settings of the API and the worker. On one computer, docker compose starts everything.</text>
+</svg>

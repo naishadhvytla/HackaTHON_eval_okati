@@ -3,40 +3,16 @@
 Dual Lens has three running parts and one database. The rules that decide a score are plain code
 without any input or output of their own, so they can be tested completely (ADR-0001, DEC-37).
 
-```mermaid
-flowchart LR
-  subgraph People
-    S[Student]
-    O[Organizer]
-    J[Judge]
-    A[Administrator]
-  end
-  W[Website<br/>Next.js]
-  API[API<br/>FastAPI]
-  WK[Worker]
-  D[(Postgres<br/>tables, job queue,<br/>audit log)]
-  ST[(Private file storage)]
-  AU[Supabase sign-in]
-  GW[AI gateway<br/>evaluator A and B]
-  GH[GitHub<br/>public README and file tree]
-  DY[Daily clean-up]
-
-  S & O & J & A --> W
-  W -- "token from sign-in" --> API
-  W --> AU
-  API --> D
-  API --> ST
-  WK --> D
-  WK --> ST
-  WK --> GH
-  WK -- "same frozen package, twice" --> GW
-  DY --> D
-  DY --> ST
-```
+![The system: website, API, worker, Supabase, AI gateway](diagrams/system.png)
 
 The website never calls the AI gateway, and never sees a secret (SEC-05).
 
+Both pictures are also there to edit: [`system.svg`](diagrams/system.svg) and
+[`evaluation.svg`](diagrams/evaluation.svg).
+
 ## One submission, from start to score
+
+![How a project gets its score, in six steps](diagrams/evaluation.png)
 
 1. **Intake** (`app/intake`): files are checked by type and content, stored privately, and read
    into text. A public GitHub repository adds its README and file tree. Code is never run (SEC-12).
