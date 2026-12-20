@@ -82,15 +82,19 @@ def require_open(hackathon: Any, now: datetime) -> None:
 
 
 async def list_hackathons(
-    connection: AsyncConnection, user_id: uuid.UUID, *, owned: bool, page: int
+    connection: AsyncConnection, user_id: uuid.UUID, *, owned: bool, every: bool, page: int
 ) -> tuple[list[Any], bool]:
-    """The own ones, or the open ones and those one takes part in. Also whether there are more."""
+    """The own ones, or every one this person may see that is no draft, or else the open ones and
+    those one takes part in. Also whether there are more.
+    """
     taking_part = select(team_members.c.hackathon_id).where(team_members.c.user_id == user_id)
-    wanted: ColumnElement[bool] = (
-        _this.owner_id == user_id
-        if owned
-        else or_(_this.state == HackathonState.PUBLISHED.value, _this.id.in_(taking_part))
-    )
+    wanted: ColumnElement[bool]
+    if owned:
+        wanted = _this.owner_id == user_id
+    elif every:
+        wanted = _this.state != HackathonState.DRAFT.value
+    else:
+        wanted = or_(_this.state == HackathonState.PUBLISHED.value, _this.id.in_(taking_part))
     found = await connection.execute(
         select(hackathons)
         .where(wanted)

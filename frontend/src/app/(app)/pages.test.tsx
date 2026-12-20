@@ -196,6 +196,11 @@ test("administrators find the report of every hackathon", async () => {
   expect(link.getAttribute("href")).toBe("/admin/reports/h-1");
   await user.click(screen.getByRole("button", { name: "Older" }));
   await waitFor(() => expect(requests("GET /hackathons")).toHaveLength(2));
+  // Without it the list has only open hackathons, and a report matters most after that.
+  expect(requests("GET /hackathons").map((one) => one.params?.query)).toEqual([
+    { every: true, page: 1 },
+    { every: true, page: 2 },
+  ]);
   unmount();
   renderPage(<OneReport id="h-1" />);
   expect(await screen.findByRole("heading", { name: "Campus Hack" })).toBeDefined();

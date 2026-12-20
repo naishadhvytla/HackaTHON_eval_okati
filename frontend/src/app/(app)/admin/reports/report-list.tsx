@@ -14,8 +14,8 @@ import { HACKATHON_STATES } from "@/lib/words";
 export function ReportList() {
   const [page, setPage] = useState(1);
   const query = useQuery({
-    queryKey: ["hackathons", "open", page],
-    queryFn: () => unwrap(api.GET("/hackathons", { params: { query: { page } } })),
+    queryKey: ["hackathons", "every", page],
+    queryFn: () => unwrap(api.GET("/hackathons", { params: { query: { every: true, page } } })),
   });
   return (
     <>

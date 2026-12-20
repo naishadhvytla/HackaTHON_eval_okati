@@ -107,12 +107,19 @@ def _view(row: Any, account: Account) -> HackathonView:
 
 @router.get("")
 async def browse(
-    account: SignedIn, services: UseServices, *, owned: bool = False, page: Page = 1
+    account: SignedIn,
+    services: UseServices,
+    *,
+    owned: bool = False,
+    every: bool = False,
+    page: Page = 1,
 ) -> HackathonPage:
-    """The open ones and those one takes part in, or with ``owned`` the ones one organizes."""
+    """The open ones and those one takes part in, or with ``owned`` the ones one organizes. With
+    ``every``, an administrator also finds those that are closed (FR-17).
+    """
     async with as_person(services.engine, account.id) as connection:
         found, has_more = await hackathons.list_hackathons(
-            connection, account.id, owned=owned, page=page
+            connection, account.id, owned=owned, every=every, page=page
         )
     return HackathonPage(hackathons=[_view(row, account) for row in found], has_more=has_more)
 

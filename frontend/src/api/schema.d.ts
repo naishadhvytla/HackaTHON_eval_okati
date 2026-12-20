@@ -224,7 +224,8 @@ export interface paths {
         };
         /**
          * Browse
-         * @description The open ones and those one takes part in, or with ``owned`` the ones one organizes.
+         * @description The open ones and those one takes part in, or with ``owned`` the ones one organizes. With
+         *     ``every``, an administrator also finds those that are closed (FR-17).
          */
         get: operations["hackathons_browse"];
         put?: never;
@@ -2583,6 +2584,7 @@ export interface operations {
         parameters: {
             query?: {
                 owned?: boolean;
+                every?: boolean;
                 page?: number;
             };
             header?: never;

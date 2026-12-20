@@ -43,7 +43,7 @@ always have the same shape: `{"error": {"code", "message", "fields", "request_id
 
 | Method | Path | Signed in | What it does |
 |---|---|---|---|
-| `GET` | `/hackathons` | yes | **Browse**. The open ones and those one takes part in, or with ``owned`` the ones one organizes. |
+| `GET` | `/hackathons` | yes | **Browse**. The open ones and those one takes part in, or with ``owned`` the ones one organizes. With ``every``, an administrator also finds those that are closed (FR-17). |
 | `POST` | `/hackathons` | yes | **Create**. It starts as a draft, which nobody else sees. |
 | `GET` | `/hackathons/{hackathon_id}` | yes | **Show** |
 | `PUT` | `/hackathons/{hackathon_id}` | yes | **Edit** |

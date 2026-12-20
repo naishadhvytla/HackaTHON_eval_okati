@@ -51,3 +51,6 @@ Thumbs.db
 
 # ---- Logs
 *.log
+
+# ---- Videos: the results are shared as files, not through git
+brag-output*/

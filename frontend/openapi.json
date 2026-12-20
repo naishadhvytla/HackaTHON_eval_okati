@@ -4004,7 +4004,7 @@
   },
   "/hackathons": {
    "get": {
-    "description": "The open ones and those one takes part in, or with ``owned`` the ones one organizes.",
+    "description": "The open ones and those one takes part in, or with ``owned`` the ones one organizes. With\n``every``, an administrator also finds those that are closed (FR-17).",
     "operationId": "hackathons_browse",
     "parameters": [
      {
@@ -4014,6 +4014,16 @@
       "schema": {
        "default": false,
        "title": "Owned",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "every",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Every",
        "type": "boolean"
       }
      },

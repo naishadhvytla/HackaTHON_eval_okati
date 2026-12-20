@@ -95,6 +95,21 @@ async def test_the_list_has_pages_and_can_show_only_the_own_ones(
     assert await _ids(organizer, "?owned=true") == [first]
 
 
+async def test_fr17_administrators_find_every_hackathon_that_is_no_draft(
+    engine: AsyncEngine, api: httpx.AsyncClient, organizer: Person
+) -> None:
+    """Its report matters most after it has closed, when it is in no list of open ones."""
+    closed, is_open = await published(organizer), await published(organizer)
+    await deadline_passed(engine, closed)
+    await organizer.call("POST", f"/hackathons/{closed}/close")
+    await organizer.call("POST", "/hackathons", hackathon(), status=201)  # a draft
+    admin = await person(engine, api, "Ada Admin", "ADMINISTRATOR")
+    student = await person(engine, api, "Sam Student")
+    assert set(await _ids(admin, "?every=true")) == {closed, is_open}
+    assert await _ids(admin) == [is_open]
+    assert await _ids(student, "?every=true") == [is_open]  # the rules of the database decide
+
+
 @pytest.mark.parametrize(
     ("values", "field"),
     [
