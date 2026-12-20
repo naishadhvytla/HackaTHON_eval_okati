@@ -7,12 +7,16 @@ without any input or output of their own, so they can be tested completely (ADR-
 
 The website never calls the AI gateway, and never sees a secret (SEC-05).
 
-Both pictures are also there to edit: [`system.svg`](diagrams/system.svg) and
-[`evaluation.svg`](diagrams/evaluation.svg).
+To edit the picture: [`system.svg`](diagrams/system.svg).
 
 ## One submission, from start to score
 
-![How a project gets its score, in eight steps](diagrams/evaluation.png)
+![The evaluation architecture: 33 steps in six parts](diagrams/evaluation.png)
+
+The same 33 steps, one click at a time and with an explanation of each:
+[`evaluation-roadmap.html`](diagrams/evaluation-roadmap.html) (open it in a browser). A short version
+for a first look: [`evaluation-sketch.png`](diagrams/evaluation-sketch.png). To edit the picture:
+[`evaluation.svg`](diagrams/evaluation.svg).
 
 1. **Intake** (`app/intake`): files are checked by type and content, stored privately, and read
    into text. A public GitHub repository adds its README and file tree. Code is never run (SEC-12).
